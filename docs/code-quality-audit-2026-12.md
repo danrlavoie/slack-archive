@@ -10,7 +10,7 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
 
 ## Archiver + workspace infra
 
-- 🔴 **`shouldMergeFiles()` wipes everything on "No"** — `fs.emptyDirSync(OUT_DIR)`
+- 🔴 ~~**`shouldMergeFiles()` wipes everything on "No"**~~ — ✅ FIXED 2026-12-08 (wipe scoped to DATA_DIR; backups/ and config/.token survive) — `fs.emptyDirSync(OUT_DIR)`
   (prompt.ts:62) deletes data + backups + `config/.token` behind a single
   interactive confirm. Scope to DATA_DIR at most, double-confirm.
 - 🔴 ~~**CI never runs tests**~~ — ✅ FIXED 2026-12-08 (`pnpm -r test` added to the validate job) — `ci.yml` validate = `pnpm -r build` +

@@ -1,4 +1,4 @@
-import { AUTOMATIC_MODE, CHANNEL_TYPES, CHANNELS_DATA_PATH, config, EXCLUDE_CHANNELS, OUT_DIR, TOKEN_FILE, USE_PREVIOUS_CHANNEL_CONFIG } from "../config.js";
+import { AUTOMATIC_MODE, CHANNEL_TYPES, CHANNELS_DATA_PATH, config, DATA_DIR, EXCLUDE_CHANNELS, OUT_DIR, TOKEN_FILE, USE_PREVIOUS_CHANNEL_CONFIG } from "../config.js";
 import fs from "fs-extra";
 import { checkbox, confirm, input } from "@inquirer/prompts";
 import { logger } from "./logger.js";
@@ -51,15 +51,17 @@ export async function shouldMergeFiles(): Promise<boolean> {
 
   const shouldMerge = await confirm({
     default: defaultResponse,
-    message: `We've found existing archive files. Do you want to append new data (recommended)? \n If you select "No", we'll delete the existing data.`,
+    message: `We've found existing archive files. Do you want to append new data (recommended)? \n If you select "No", we'll delete the existing archive data.`,
   });
 
   if (!shouldMerge) {
     logger.info(
       "You chose not to merge existing data. Deleting old data now to clear space for incoming data."
     );
-    // Good fucking luck, say bye bye to your old data
-    fs.emptyDirSync(OUT_DIR);
+    // Scope the wipe to the data dir only. Never OUT_DIR: that would also
+    // destroy backups/ and the config/.token file — one "No" answer used
+    // to log the archiver out and erase every snapshot it had.
+    fs.emptyDirSync(DATA_DIR);
   }
 
   return shouldMerge;
