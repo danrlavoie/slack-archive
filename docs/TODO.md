@@ -162,67 +162,25 @@ that layer: e.g. `rsync -a --delete --backup --backup-dir=/mnt/user/corgi-backup
 (or btrfs/ZFS snapshots on the backup target). Then even if in-app
 snapshots were dropped entirely, the mirror would still be a real backup.
 
-## 4. Code quality audit — IN PROGRESS (2026-12-08)
+## 4. Code quality audit — ✅ COMPLETE (2026-12-08)
 
-Fresh-eyes review of the whole repo (much of it written with older Claude
-models). Archiver + workspace infra reviewed directly; backend and
-frontend delegated to parallel reviewers (findings to be merged below).
+Full findings (56 items: archiver/infra 13, backend 20, frontend 23) live in
+**`docs/code-quality-audit-2026-12.md`** — severity-ordered, all high/critical
+claims re-verified by a second pass. Headlines:
 
-### Archiver + infra (reviewed)
+- 🔴 Two unauthenticated path-traversal bugs in the backend
+  (`/api/messages/:channelId`, `/api/emoji/:name`) — raw URL params joined
+  into filesystem paths; Express URI-decodes `..%2F`.
+- 🔴 Stored XSS in the frontend search results
+  (`dangerouslySetInnerHTML` with unescaped message text).
+- 🔴 `initUnicodeEmoji()` is never called — every standard unicode
+  reaction renders as a broken image.
+- 🔴 `shouldMergeFiles()` "No" wipes data + backups + the token file.
+- 🟠 The backend test suite double-runs stale compiled tests from `dist/`
+  ("20 passed" = 10 real tests × 2) — and CI runs no tests at all.
+- Plus ~50 medium/low items (dead code, write-only cache, missing error
+  states, cross-channel race in pagination, Express-5-incompatible
+  catch-all, unbounded container logs, …).
 
-**Critical / high:**
-
-1. `prompt.ts shouldMergeFiles()` — `fs.emptyDirSync(OUT_DIR)` on a "No"
-   answer wipes data + backups + `config/.token` behind a single confirm.
-   Scope it to DATA_DIR at most, and double-confirm.
-2. One bad file aborts the whole run: a corrupted `slack-archive.json`
-   throws uncaught in `getSlackArchiveData()` (read.ts:50); a corrupted
-   channel JSON kills the channel loop; a missing emoji file makes
-   `getEmojiFilePath()` return undefined → `filePath!` →
-   `fs.existsSync(undefined)` throws (slack.ts:206). Per-unit failure
-   isolation needed.
-3. **CI never runs tests** — `ci.yml` validate job is `pnpm -r build` +
-   frontend lint only; all 55 tests (35 archive + 20 backend) run nowhere
-   automated. Add `pnpm -r test` to the validate job.
-4. `downloadURL()` — the just-hardened security-critical function — has
-   zero unit tests. Add mocked-fetch tests (allowlist, redirect hops,
-   HTML trap, non-2xx).
-
-**Medium:**
-
-5. Ad-hoc CLI parsing (`config.ts`) — no `--help`, no validation, unknown
-   flags silently ignored. This is the amplifier that let the stale image
-   run `--snapshot` as a no-op for months. Replace with stdlib
-   `util.parseArgs`.
-6. Deleted-user refetch burn: `downloadUser()` doesn't cache *failed*
-   lookups, so deactivated users trigger a `users.info` call per message,
-   every run (slack.ts:162).
-7. Winston logs to `cwd/logs/` with no rotation — in the container that
-   is `/app/logs`, growing forever in the writable layer (logger.ts:5).
-   Add `maxsize`/`maxFiles`, or stdout-only when containerized.
-8. Zod schemas are never executed — every JSON load is a blind cast
-   (`readJSON<T>`). Either validate at load boundaries or drop zod for
-   plain interfaces (types package would become dependency-free).
-9. Search index (search.ts): keyed globally by `ts` — two channels can
-   legitimately share a ts (collision → lost entry);
-   `getMessageJsonFiles` silently indexes *nothing* when channels.json is
-   missing (the comment claims a regex fallback that was never written);
-   pretty-printed output (`null, 2`) bloats the index ~10x.
-
-**Low / cleanup:**
-
-10. Dead code: archive `getSearchFile()` + `SEARCH_DATA_PATH`
-    (legacy `data/search.js` with magic `slice(21)`) (data-load.ts:58-69);
-    archive `getEmoji()` (data-load.ts:50); `SearchFileSchema`/`SearchFile`/
-    `SearchMessageSchema`/`SearchMessage` in packages/types (nothing
-    imports them anywhere).
-11. `downloadAvatars` uses `force: true` — re-downloads every avatar
-    every run.
-12. `downloadEmoji` alias recursion has no cycle guard.
-13. Cosmetic: `(total so far: ${...}` missing ")" (slack.ts:370);
-    `write()`'s `data: any` param; `archiver.out` should be gitignored;
-    sync fs calls inside async wrappers; Docker images run as root.
-
-### Backend (pending parallel review)
-
-### Frontend (pending parallel review)
+Suggested fix order (batch 1 = security, 2 = test/CI trust, 3 =
+reliability) is at the bottom of the audit doc.

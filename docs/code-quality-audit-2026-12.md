@@ -1,0 +1,176 @@
+# Code-quality audit — 2026-12-08
+
+Fresh-eyes review of the whole repo. Archiver + workspace infra reviewed
+directly; backend and frontend reviewed in parallel. Every high/critical
+finding below was independently re-verified by a second pass (file read or
+live test run) before being recorded.
+
+Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
+🟡 worth doing, ⚪ style/cleanup.
+
+## Archiver + workspace infra
+
+- 🔴 **`shouldMergeFiles()` wipes everything on "No"** — `fs.emptyDirSync(OUT_DIR)`
+  (prompt.ts:62) deletes data + backups + `config/.token` behind a single
+  interactive confirm. Scope to DATA_DIR at most, double-confirm.
+- 🔴 **CI never runs tests** — `ci.yml` validate = `pnpm -r build` +
+  frontend lint; all 55+ tests run nowhere. Add `pnpm -r test`.
+- 🟠 **One bad file aborts the whole run** — corrupted `slack-archive.json`
+  throws uncaught (read.ts:50); a missing emoji file →
+  `getEmojiFilePath()` returns undefined → `filePath!` →
+  `fs.existsSync(undefined)` throws (slack.ts:206). Isolate per-unit.
+- 🟠 **`downloadURL()` has zero tests** despite being the security-critical
+  download path hardened this week. Add mocked-fetch tests.
+- 🟡 Ad-hoc CLI parsing (config.ts) — no `--help`, unknown flags silently
+  ignored (the amplifier of the stale-image incident). Use `util.parseArgs`.
+- 🟡 Deleted users refetch per message, every run (slack.ts:162 — failures
+  not cached).
+- 🟡 Winston logs to `cwd/logs/` unbounded (logger.ts:5) — in the container,
+  `/app/logs` grows forever. Add rotation or stdout-only.
+- 🟡 Zod schemas never executed — all loads are blind casts; validate at
+  boundaries or drop zod.
+- 🟡 Search index: global `ts` key can collide across channels;
+  `getMessageJsonFiles` silently indexes nothing when channels.json is
+  absent (comment promises a regex fallback that doesn't exist);
+  pretty-printed output bloats ~10x.
+- ⚪ Dead code: archive `getSearchFile()` + `SEARCH_DATA_PATH` (legacy
+  `search.js`, magic `slice(21)`) (data-load.ts:58-69); archive
+  `getEmoji()` (data-load.ts:50); `SearchFileSchema`/`SearchFile`/
+  `SearchMessageSchema`/`SearchMessage` in packages/types (unimported
+  everywhere).
+- ⚪ `downloadAvatars` force-refetches every run; `downloadEmoji` alias
+  recursion lacks cycle guard; `(total so far: ${...}` missing ")";
+  `write()`'s `data: any`; `archiver.out` should be gitignored; Docker
+  images run as root.
+
+## Backend (20 findings)
+
+**Security:**
+
+- 🔴 **Path traversal in `/api/messages/:channelId`** — Express URI-decodes
+  params; `path.join(DATA_DIR, ${channelId}.json)` (config.ts:24-26) with
+  `..%2F` reaches any `.json` the node process can read, unauthenticated.
+  Validate against Slack channel-ID format and/or assert the resolved
+  path stays under DATA_DIR.
+- 🔴 **Path traversal in `/api/emoji/:name`** — `path.join(EMOJIS_DIR,
+  ${name}${ext})` (data-load.ts:59-73, server.ts:72-83) serves any
+  .png/.gif/.jpg on the filesystem. Validate the emoji-name charset.
+- 🟡 **`cors()` with defaults on an unauthenticated API** (server.ts:19) —
+  any website open in a LAN browser can read the whole archive
+  cross-origin. SPA is same-origin; drop cors() or pin the origin.
+- 🟡 Web container runs as root, no `USER node` (docker/web.Dockerfile);
+  combined with the mounted archive.
+- 🟡 No SIGTERM handling / no `init: true` → `docker stop` SIGKILLs after
+  10s (server.ts:101, docker-compose.yml).
+- ⚪ No HEALTHCHECK in image or compose.
+
+**Correctness:**
+
+- 🟠 **The test suite lies**: `pnpm test` reports "20 passed" but only 10
+  source tests exist — vitest picks up the stale compiled copy in
+  `dist/utils/__tests__/`. Verified live (verbose reporter shows each test
+  running twice). Fix: exclude `dist/**` in vitest config + clean dist
+  in the build script.
+- 🟠 **Stale `dist/types/slack.js`** — compiled orphan from a deleted
+  module, copied into the production Docker image every build.
+- 🟠 **`messagesCache` is write-only** — `cachedOk` defaults false and no
+  caller passes it; every request re-reads and re-caches full channel
+  arrays into an unbounded module-global (data-load.ts:13-30).
+- 🟠 `/api/search` ignores its query string and re-parses the entire
+  search index synchronously per request (server.ts:63-70) — event-loop
+  stall + pointless full-index download to the client.
+- 🟠 `ensureAscending` samples only first/last elements (paginate.ts:9-17) —
+  a stray newer message at index 0 breaks the binary-search precondition.
+- 🟠 Duplicate-ts after-cursor skips only one match (paginate.ts:62) —
+  client can re-anchor and infinite-scroll-loop.
+- 🟠 Repeated query params become arrays; `as` casts hide it → silent
+  mis-pagination instead of 400 (server.ts:36-37).
+- 🟠 All six catch blocks discard the error — 500s are undiagnosable in
+  Docker logs; default handler leaks stack traces outside prod.
+- 🟠 `app.get('*')` is Express-5-incompatible (path-to-regexp v8) —
+  blocks the planned express 5 bump; `/api` exact path falls to index.html.
+- 🟠 `getMessages` typed `Message[]` but files contain `ArchiveMessage[]`
+  (replies invisible to types) (data-load.ts:23 vs types).
+- 🟠 `express.static('/static')` + sync `existsSync` per request — event
+  loop stalls on cold storage (data-load.ts:16,45,63-67).
+- ⚪ `express.json()` mounted on a read-only GET API; unused exports
+  (`readFile`, `FILES_DIR`, `AVATARS_DIR`); only paginate has tests — no
+  route/traversal/cursor-array coverage anywhere.
+
+## Frontend (23 findings)
+
+**Critical:**
+
+- 🔴 **`initUnicodeEmoji()` is never called** (utils/emoji.ts:6, grep: zero
+  call sites) — every standard unicode reaction renders as a broken
+  image, because Emoji.tsx falls back to `/api/emoji/<name>` which only
+  serves custom archived emoji. The bundled emoji-datasource JSON is
+  currently dead weight. Fix is one line: invoke at module load.
+
+**High:**
+
+- 🔴 **Stored XSS in search results** — `dangerouslySetInnerHTML={{
+  __html: highlightMatch(snippet, query) }}` (SearchResults.tsx:107-109)
+  with unescaped message text; any workspace member's posted HTML executes
+  in every archive viewer's browser, same-origin with the API. Escape the
+  snippet before wrapping the match (or render React nodes).
+- 🟠 **Initial channel load has no error handling** (useChannelMessages.ts:58-67)
+  — a failed fetch leaves "Loading messages..." forever, plus unhandled
+  rejection.
+- 🟠 **Cross-channel race** — in-flight `loadOlder/loadNewer` resolve after
+  a channel switch and inject channel A's messages into channel B
+  (useChannelMessages.ts:72-106; the `cancelled` flag only guards initial
+  load).
+
+**Medium:**
+
+- 🟠 "Channel not found" flashes while channels load and masks real fetch
+  errors (ChannelView.tsx:123-125, ThreadView.tsx:39-41).
+- 🟠 Thread and search queries have no error states — failures render
+  misleading "not found"/"no results" text.
+- 🟠 `handlePrependRef` set before `loadOlder` can early-return → stuck
+  flag mis-fires scroll adjustment later (ChannelView.tsx:72-94).
+- 🟠 `loadOlder/loadNewer` rejections unhandled (observer callbacks).
+- 🟡 QueryClient defaults refetch large static payloads on every
+  navigation/focus (App.tsx:10) — set `staleTime: Infinity` for archive
+  data.
+- 🟡 `useMessageAnchor` timer cleanup returned from inside setTimeout is
+  discarded (useMessageAnchor.ts:19-24) — dead cleanup.
+- 🟡 rAF not cancelled on unmount (ChannelView.tsx:82-94).
+- 🟡 Search results filter+sort unmemoized — recomputed every render
+  (SearchResults.tsx:56-69).
+- ℹ️ Verified: the `useMemo` lint warning (SlackText.tsx:64) is NOT a
+  staleness bug (callbacks close only over `users`, which is in deps);
+  naive fix would disable memoization. Move the callbacks object inside
+  the memo body.
+
+**Low:**
+
+- ⚪ Dead code: unreachable blockquote text-node branch (SlackText.tsx:49-58,
+  verified unreachable at runtime); unused `getEmoji` export; dead users
+  query in SearchResults; unused HeaderProps.users; App.css/react.svg
+  unreferenced.
+- ⚪ Stale Vite template CSS (index.css) fighting main.scss.
+- ⚪ Local `Attachment`/`Page` interfaces duplicate @slack-archive/types.
+- ⚪ `channel.user!` footguns (`"undefined" in users`); non-null assertions.
+- ⚪ Files.tsx: console.warn in prod, redundant condition, fragile
+  `.replace('.ext', '.png')`.
+- ⚪ Result count reported after the 100-cap slice — always "100 results".
+- ⚪ A11y: no label on search input, title-only reactions, no `<nav>`
+  landmark, no aria-live on loading.
+- ⚪ `@` alias in vite.config not mirrored in tsconfig.
+- ⚪ ChannelView mixes fetching/scroll/observer concerns; list unvirtualized
+  (fine until channels get huge).
+
+## Suggested fix order
+
+1. **Security batch** (small, high value): both backend traversals +
+   zod validation of params, frontend XSS escape, emoji init one-liner,
+   drop `cors()` (same-origin SPA), `USER node` in both Dockerfiles.
+2. **Trust-hygiene batch**: vitest exclude `dist/**` + clean builds,
+   delete stale dist artifacts, add `pnpm -r test` to CI, downloadURL
+   unit tests.
+3. **Reliability batch**: frontend error states + cross-channel race,
+   backend cache removal-or-fix, search caching, error logging
+   middleware, paginate edge cases.
+4. The rest opportunistically.
