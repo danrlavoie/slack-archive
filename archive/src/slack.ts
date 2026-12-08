@@ -153,9 +153,13 @@ export function getWebClient(token?: string) {
 }
 
 // We'll redownload users every run, but only once per user
-// To keep track, we'll keep the ids in this array
+// To keep track, we'll keep the ids in these arrays
 export const usersRefetchedThisRun: Array<string> = [];
 export const avatarsRefetchedThisRun: Array<string> = [];
+// Users whose users.info call failed this run. Without this, a user
+// deleted from Slack (users.info errors) is retried for every single
+// message they ever posted, every run.
+const usersFailedThisRun = new Set<string>();
 
 /**
  * Given a message, or some other property that might have a user, and a users object,
@@ -174,28 +178,47 @@ export async function downloadUser(
 ): Promise<User | null> {
   if (!item.user) return null;
 
+  const cached = users[item.user];
+
   // If we already have this user *and* downloaded them before,
-  // return cached version
-  if (users[item.user] && usersRefetchedThisRun.includes(item.user))
-    return users[item.user];
+  // return cached version. A cached *deleted* user can never change —
+  // skip the refetch entirely instead of spending one API call per run.
+  if (cached && (cached.deleted || usersRefetchedThisRun.includes(item.user)))
+    return cached;
+
+  // A users.info failure (e.g. the user was deleted from Slack) must not
+  // trigger a refetch for every remaining message by that user.
+  if (usersFailedThisRun.has(item.user)) return null;
 
   const spinner = ora(`Downloading info for user ${item.user}...`).start();
-  const user =
-    item.user === "U00"
-      ? ({} as User)
-      : (
-          await getWebClient().users.info({
-            user: item.user,
-          })
-        ).user;
 
-  if (user) {
-    usersRefetchedThisRun.push(item.user);
-    spinner.succeed(`Downloaded info for user ${item.user} (${user.name})`);
-    return (users[item.user] = user); // TODO: Sus to mutate the users when returning a value
+  try {
+    const user =
+      item.user === "U00"
+        ? ({} as User)
+        : (
+            await getWebClient().users.info({
+              user: item.user,
+            })
+          ).user;
+
+    if (user) {
+      usersRefetchedThisRun.push(item.user);
+      spinner.succeed(`Downloaded info for user ${item.user} (${user.name})`);
+      return (users[item.user] = user); // TODO: Sus to mutate the users when returning a value
+    }
+
+    usersFailedThisRun.add(item.user);
+    spinner.fail(`No user data returned for ${item.user}`);
+    return null;
+  } catch (error) {
+    usersFailedThisRun.add(item.user);
+    spinner.fail(`Could not download info for user ${item.user}`);
+    logger.warn(`users.info failed for ${item.user}; not retrying this run`, {
+      error: String(error),
+    });
+    return null;
   }
-
-  return null;
 }
 
 export function getName(userId: string | undefined, users: Users) {
@@ -207,12 +230,15 @@ export function getName(userId: string | undefined, users: Users) {
 }
 
 export function getEmojiAlias(name: string): string {
-  // Ugh regex methods - this should turn "alias:hi-bob" into "hi-bob"
-  const alias = [...name.matchAll(/alias:(.*)/g)][0][1]!;
-  return alias!;
+  // "alias:hi-bob" → "hi-bob"
+  const match = /alias:(.*)/.exec(name);
+  return match?.[1] ?? name;
 }
 
-export function getEmojiFilePath(name: string, extension?: string) {
+export function getEmojiFilePath(
+  name: string,
+  extension?: string
+): string | undefined {
   // If we have an extension, return the correct path
   if (extension) {
     return path.join(EMOJIS_DIR, `${name}${extension}`);
@@ -226,6 +252,8 @@ export function getEmojiFilePath(name: string, extension?: string) {
       return path.join(EMOJIS_DIR, `${name}${ext}`);
     }
   }
+
+  return undefined;
 }
 
 /**
@@ -245,11 +273,19 @@ export async function downloadEmojiList(): Promise<Emojis> {
 export async function downloadEmoji(
   name: string,
   url: string,
-  emojis: Emojis
+  emojis: Emojis,
+  seen: Set<string> = new Set()
 ): Promise<void> {
-  // Alias?
+  // Alias? Follow it — but guard against alias cycles (a → b → a would
+  // recurse forever otherwise).
   if (url.startsWith("alias:")) {
     const alias = getEmojiAlias(url);
+
+    if (seen.has(name)) {
+      console.warn(`Emoji alias cycle detected at ${name} — skipping`);
+      return;
+    }
+    seen.add(name);
 
     if (!emojis[alias]) {
       console.warn(
@@ -257,16 +293,23 @@ export async function downloadEmoji(
       );
       return;
     } else {
-      return downloadEmoji(alias, emojis[alias], emojis);
+      return downloadEmoji(alias, emojis[alias], emojis, seen);
     }
   }
 
   const extension = path.extname(url);
   const filePath = getEmojiFilePath(name, extension);
 
+  // No existing file with any known extension — previously this was
+  // `filePath!` and fs.existsSync(undefined) threw, aborting the run.
+  if (!filePath) {
+    console.warn(`No file path found for emoji ${name} — skipping download`);
+    return;
+  }
+
   // Emoji images live on Slack's public CDN (emoji.slack-edge.com) and
   // need no auth — never send the token there.
-  return downloadURL(url, filePath!, { authorize: false });
+  return downloadURL(url, filePath, { authorize: false });
 }
 
 export async function downloadEmojis(
@@ -449,12 +492,9 @@ export async function downloadMessages(
   })) {
     if (isConversation(page)) {
       const pageLength = page.messages?.length || 0;
-      const fetched = `Fetched ${pageLength} messages`;
-      const total = `(total so far: ${result.messages.length + pageLength}`;
+      const total = result.messages.length + pageLength;
 
-      spinner.text = `Downloading ${
-        i + 1
-      }/${channelCount} ${name}: ${fetched} ${total})`;
+      spinner.text = `Downloading ${i + 1}/${channelCount} ${name}: Fetched ${pageLength} messages (total so far: ${total})`;
 
       result.new = result.new + (page.messages || []).length;
 
@@ -565,9 +605,10 @@ export async function downloadAvatarForUser(user?: User | null) {
       user.id!,
       path.extname(profile.image_512)
     );
+    // No `force: true` — avatars rarely change, and forcing re-downloaded
+    // every user's avatar on every daily run. Delete the file to refresh.
     await downloadURL(profile.image_512, filePath, {
       authorize: false,
-      force: true,
     });
     avatarsRefetchedThisRun.push(user.id!);
   } catch (error) {

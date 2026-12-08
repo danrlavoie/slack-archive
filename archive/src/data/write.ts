@@ -6,7 +6,12 @@ import { DATE_FILE, getChannelDataFilePath } from "../config.js";
 import { logger } from "../utils/logger.js";
 import type { ArchiveMessage } from "@slack-archive/types";
 
-export async function write(filePath: string, data: any) {
+/**
+ * Writes a raw string to a file. (The only caller writes the
+ * last-successful-run date; JSON writes go through writeAndMerge /
+ * writeChannelData.)
+ */
+export async function write(filePath: string, data: string) {
   await retry({ name: `Writing ${filePath}` }, () => {
     fs.outputFileSync(filePath, data);
   });

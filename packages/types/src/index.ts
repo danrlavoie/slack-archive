@@ -64,24 +64,6 @@ export const SlackArchiveDataSchema = z.object({
 });
 export type SlackArchiveData = z.infer<typeof SlackArchiveDataSchema>;
 
-export const SearchMessageSchema = z.object({
-  m: z.string().optional(), // Message text
-  u: z.string().optional(), // User ID
-  t: z.string().optional(), // Timestamp
-  c: z.string().optional(), // Channel ID
-});
-export type SearchMessage = z.infer<typeof SearchMessageSchema>;
-
-export type SearchPageIndex = Record<string, Array<string>>;
-
-export const SearchFileSchema = z.object({
-  users: z.record(z.string(), z.string()),
-  channels: z.record(z.string(), z.string()),
-  messages: z.record(z.string(), z.array(SearchMessageSchema)),
-  pages: z.record(z.string(), z.array(z.string())),
-});
-export type SearchFile = z.infer<typeof SearchFileSchema>;
-
 /** Backend search index — flat record keyed by message ID. */
 export const SearchIndexSchema = z.record(
   z.string(),

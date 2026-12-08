@@ -44,5 +44,12 @@ RUN pnpm install --frozen-lockfile --prod --filter @slack-archive/archiver...
 # OUT_DIR resolves to /app/slack-archive, which matches the bind mounts.
 WORKDIR /app
 
+# Don't run as root. NOTE for deploys: the bind-mounted appdata dirs
+# (data/, backups/, config/) must be writable by uid 1000 (the `node`
+# user) — on unRAID appdata owned by nobody:users (99:100), chown first:
+#   chown -R 1000:100 /mnt/user/appdata/slack-archive
+# Otherwise the daily archiver run fails with EACCES on every write.
+USER node
+
 ENTRYPOINT ["node", "archive/dist/cli.js"]
 CMD []

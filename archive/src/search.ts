@@ -149,9 +149,22 @@ function extractSearchableText(msg: any): string {
   return texts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
 }
 
+// Files in the data dir that are archive metadata, not per-channel
+// message data — excluded when scanning for channel files.
+const METADATA_FILES = new Set([
+  "channels.json",
+  "users.json",
+  "emojis.json",
+  "search-index.json",
+  "slack-archive.json",
+]);
+
 /**
  * Get a list of message JSON files by channel ID.
- * Prefer using channels.json if available, otherwise fall back to regex.
+ * Uses channels.json when it exists and parses; otherwise falls back to
+ * scanning the data dir for per-channel .json files. (Previously the
+ * promised fallback did not exist — a missing or malformed channels.json
+ * silently produced an empty index.)
  */
 function getMessageJsonFiles(dataDir: string): string[] {
   const files: string[] = [];
@@ -167,9 +180,23 @@ function getMessageJsonFiles(dataDir: string): string[] {
           .filter((id) => typeof id === "string" && id.length > 0);
       }
     } catch (e) {
-      // If channels.json is malformed, fallback to regex
+      // If channels.json is malformed, fall back to the dir scan
       channelIds = [];
     }
+  }
+
+  // Fallback: scan the data dir for per-channel JSON files, excluding
+  // the known metadata files.
+  if (channelIds.length === 0) {
+    channelIds = fs
+      .readdirSync(dataDir)
+      .filter(
+        (name) =>
+          name.endsWith(".json") &&
+          !METADATA_FILES.has(name) &&
+          /^[A-Za-z0-9_-]+\.json$/.test(name)
+      )
+      .map((name) => name.slice(0, -".json".length));
   }
 
   // Only include files named after channel IDs
@@ -207,8 +234,15 @@ export async function createSearchIndex(
     }
     const relFile = path.relative(dataDir, file);
     for (const msg of messages) {
-      // Use ts as unique ID, fallback to client_msg_id if present
-      const id = msg.ts || msg.client_msg_id;
+      // Key the index by <file>:<ts> — a bare ts can collide across
+      // channels (the same timestamp in two different channels would
+      // silently overwrite the earlier entry). client_msg_id is a UUID
+      // and needs no namespacing. The `ts`/`thread_ts` fields carry the
+      // real timestamps for links and display; the key only needs to be
+      // unique and stable.
+      const id = msg.ts
+        ? `${relFile}:${msg.ts}`
+        : msg.client_msg_id;
       if (!id) continue;
       const text = extractSearchableText(msg);
       if (text) {
@@ -218,7 +252,9 @@ export async function createSearchIndex(
       // Index thread replies
       if (Array.isArray(msg.replies)) {
         for (const reply of msg.replies) {
-          const replyId = reply.ts || reply.client_msg_id;
+          const replyId = reply.ts
+            ? `${relFile}:${reply.ts}`
+            : reply.client_msg_id;
           if (!replyId) continue;
           const replyText = extractSearchableText(reply);
           if (!replyText) continue;
@@ -233,8 +269,9 @@ export async function createSearchIndex(
     }
   }
 
-  // Write the index to disk
-  fs.writeFileSync(outFile, JSON.stringify(index, null, 2), "utf8");
+  // Compact output: pretty-printing a large index bloats it ~10x for no
+  // benefit (the backend serves it as one response body either way).
+  fs.writeFileSync(outFile, JSON.stringify(index), "utf8");
 }
 
 // Example usage (uncomment to run directly):

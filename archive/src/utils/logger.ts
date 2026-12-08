@@ -1,8 +1,13 @@
 import winston from 'winston';
 import path from 'path';
 
-// TODO: Define in config later
 const logDir = path.join(process.cwd(), 'logs');
+
+// Bounded rotation: in the container this writes to /app/logs, which
+// grows forever without maxsize/maxFiles — winston's built-in rotation
+// caps each file at maxsize and keeps at most maxFiles archived copies.
+const MAX_SIZE = 5 * 1024 * 1024;
+const MAX_FILES = 3;
 
 export const logger = winston.createLogger({
   level: process.env.LOG_LEVEL || 'info',
@@ -18,13 +23,17 @@ export const logger = winston.createLogger({
         winston.format.simple()
       )
     }),
-    // Write to log file
-    new winston.transports.File({ 
-      filename: path.join(logDir, 'error.log'), 
-      level: 'error' 
+    // Write to log files (rotated, bounded)
+    new winston.transports.File({
+      filename: path.join(logDir, 'error.log'),
+      level: 'error',
+      maxsize: MAX_SIZE,
+      maxFiles: MAX_FILES,
     }),
-    new winston.transports.File({ 
-      filename: path.join(logDir, 'archive.log')
+    new winston.transports.File({
+      filename: path.join(logDir, 'archive.log'),
+      maxsize: MAX_SIZE,
+      maxFiles: MAX_FILES,
     })
   ]
 });

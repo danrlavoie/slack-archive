@@ -19,6 +19,7 @@ import {
   DATA_DIR,
   EMOJIS_DATA_PATH,
   INCLUDE_FILES,
+  NO_SEARCH,
   SEARCH_FILE_PATH,
   SLACK_ARCHIVE_DATA_PATH,
   SNAPSHOT_KEEP,
@@ -115,6 +116,7 @@ export async function main() {
     // Download and save emoji mappings to a file
     const emojis = await downloadEmojiList();
 
+    let failedChannels = 0;
     for (const [i, channel] of selectedChannels.entries()) {
       if (!channel.id) {
         logger.warn(`Skipping channel with no ID`, { channel });
@@ -126,33 +128,49 @@ export async function main() {
       if (channelsAndAuth.channels[channel.id].fullyDownloaded) {
         continue;
       }
-      // Download messages & users
-      let downloadData = await downloadMessages(
-        channel,
-        i,
-        selectedChannels.length
-      );
-      const result = downloadData.messages;
-      const sortedUniqueResult = uniqBy(result, "ts").sort((a, b) => {
-        return parseFloat(b.ts || "0") - parseFloat(a.ts || "0");
-      });
-      const { is_archived, is_im, is_user_deleted } = channel;
-      if (is_archived || (is_im && is_user_deleted)) {
-        channelsAndAuth.channels[channel.id].fullyDownloaded = true;
+
+      // Isolate per-unit: one bad channel (corrupt on-disk JSON, an API
+      // error) must not abort the whole run — log it and archive the rest.
+      try {
+        // Download messages & users
+        let downloadData = await downloadMessages(
+          channel,
+          i,
+          selectedChannels.length
+        );
+        const result = downloadData.messages;
+        const sortedUniqueResult = uniqBy(result, "ts").sort((a, b) => {
+          return parseFloat(b.ts || "0") - parseFloat(a.ts || "0");
+        });
+        const { is_archived, is_im, is_user_deleted } = channel;
+        if (is_archived || (is_im && is_user_deleted)) {
+          channelsAndAuth.channels[channel.id].fullyDownloaded = true;
+        }
+        channelsAndAuth.channels[channel.id].messages = result.length;
+
+        // Download extra content (threads, users) — mutates message.replies in place
+        await downloadExtras(channel, sortedUniqueResult, users);
+        await downloadEmojis(sortedUniqueResult, emojis);
+        await downloadAvatars();
+
+        // Write the channel message data to disk (after replies are populated)
+        await writeChannelData(channel.id, sortedUniqueResult);
+
+        // Download files. This needs to run after the messages are saved to disk
+        // since it uses the message data to find which files to download.
+        await downloadFilesForChannel(channel.id);
+      } catch (channelError) {
+        failedChannels++;
+        logger.error(
+          `Failed to archive channel ${channel.name || channel.id} — continuing with the remaining channels`,
+          { error: String(channelError) }
+        );
       }
-      channelsAndAuth.channels[channel.id].messages = result.length;
-
-      // Download extra content (threads, users) — mutates message.replies in place
-      await downloadExtras(channel, sortedUniqueResult, users);
-      await downloadEmojis(sortedUniqueResult, emojis);
-      await downloadAvatars();
-
-      // Write the channel message data to disk (after replies are populated)
-      await writeChannelData(channel.id, sortedUniqueResult);
-
-      // Download files. This needs to run after the messages are saved to disk
-      // since it uses the message data to find which files to download.
-      await downloadFilesForChannel(channel.id);
+    }
+    if (failedChannels > 0) {
+      logger.warn(
+        `${failedChannels} of ${selectedChannels.length} channels failed this run`
+      );
     }
 
     // If user chose not to merge, shouldMergeFiles() already cleared the dir.
@@ -163,10 +181,14 @@ export async function main() {
     await writeAndMerge(USERS_DATA_PATH, users);
     await writeAndMerge(SLACK_ARCHIVE_DATA_PATH, channelsAndAuth);
 
-    // Create search index
-    const spinner = ora("Building search index").start();
-    await createSearchIndex(DATA_DIR, SEARCH_FILE_PATH);
-    spinner.succeed("Search index created");
+    // Create search index (unless --no-search was passed)
+    if (NO_SEARCH) {
+      logger.info("Skipping search index build (--no-search)");
+    } else {
+      const spinner = ora("Building search index").start();
+      await createSearchIndex(DATA_DIR, SEARCH_FILE_PATH);
+      spinner.succeed("Search index created");
+    }
 
     // Cleanup and save final state
     await deleteBackup(backupDir);
