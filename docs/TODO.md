@@ -184,3 +184,10 @@ claims re-verified by a second pass. Headlines:
 
 Suggested fix order (batch 1 = security, 2 = test/CI trust, 3 =
 reliability) is at the bottom of the audit doc.
+
+**Batches 1 + 2 ✅ fixed 2026-12-08 (commit `32ba70c`)** — traversals, XSS,
+unicode emoji, cors/json removal, query-param validation, error logging,
+`USER node`, honest backend test count, clean builds, CI test step,
+`downloadURL` unit tests, `archiver.out` gitignored. Batch 3 (frontend
+error states + channel-switch race, backend cache, search caching,
+paginate edge cases) and the deferred dependency majors remain.
