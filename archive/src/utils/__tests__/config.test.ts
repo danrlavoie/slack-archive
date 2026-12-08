@@ -13,6 +13,12 @@ describe("archive config paths", () => {
 });
 
 describe("parseCliArguments", () => {
+  test("--snapshot-only parses as a boolean flag", () => {
+    const result = parseCliArguments(["--automatic", "--snapshot-only"]);
+    expect(result.error).toBeNull();
+    expect(result.values["snapshot-only"]).toBe(true);
+  });
+
   test("parses boolean and value flags", () => {
     const result = parseCliArguments([
       "--automatic",

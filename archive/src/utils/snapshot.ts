@@ -107,3 +107,28 @@ export async function runSnapshot(
   await rotateSnapshots(backupsDir, keep);
   return target;
 }
+
+/**
+ * Snapshot `dataDir` without archiving first — the `--snapshot-only` cron
+ * path ("copy the latest archive somewhere safe"). No token, no Slack calls.
+ *
+ * Refuses a missing or empty data dir rather than snapshotting nothing: the
+ * copy would be empty, and rotation would then delete a good older snapshot
+ * in favour of it. Throwing is the point — the CLI turns it into a non-zero
+ * exit so an operator sees it instead of silently losing history.
+ */
+export async function runSnapshotOnly(
+  dataDir: string,
+  backupsDir: string,
+  keep: number = 5,
+  options: SnapshotOptions = {},
+): Promise<string> {
+  if (!(await fs.pathExists(dataDir))) {
+    throw new Error(`Refusing to snapshot: data dir ${dataDir} does not exist`);
+  }
+  if ((await fs.readdir(dataDir)).length === 0) {
+    throw new Error(`Refusing to snapshot: data dir ${dataDir} is empty`);
+  }
+
+  return runSnapshot(dataDir, backupsDir, keep, options);
+}

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { format } from "date-fns";
-import { createSnapshot, rotateSnapshots, runSnapshot } from "../snapshot.js";
+import { createSnapshot, rotateSnapshots, runSnapshot, runSnapshotOnly } from "../snapshot.js";
 
 let scratch: string;
 
@@ -212,5 +212,51 @@ describe("runSnapshot", () => {
     expect(
       await fs.readFile(path.join(backupsDir, today, "today.json"), "utf8"),
     ).toBe("today");
+  });
+});
+
+describe("runSnapshotOnly", () => {
+  test("snapshots the data dir and rotates, with no archive run involved", async () => {
+    const dataDir = path.join(scratch, "data");
+    const backupsDir = path.join(scratch, "backups");
+    await fs.ensureDir(dataDir);
+    await fs.writeFile(path.join(dataDir, "slack-archive.json"), "{}");
+    // Two older snapshots, keep=2: the oldest must be rotated away.
+    await fs.ensureDir(path.join(backupsDir, "2020-01-01"));
+    await fs.ensureDir(path.join(backupsDir, "2020-01-02"));
+
+    const today = format(new Date(), "yyyy-MM-dd");
+    const target = await runSnapshotOnly(dataDir, backupsDir, 2);
+
+    expect(target).toBe(path.join(backupsDir, today));
+    expect(
+      await fs.readFile(path.join(target, "slack-archive.json"), "utf8"),
+    ).toBe("{}");
+
+    const remaining = (await fs.readdir(backupsDir)).sort();
+    expect(remaining.includes("2020-01-01")).toBe(false);
+    expect(remaining).toContain(today);
+  });
+
+  test("refuses a missing data dir instead of rotating history away", async () => {
+    const backupsDir = path.join(scratch, "backups");
+    await fs.ensureDir(path.join(backupsDir, "2020-01-01"));
+
+    await expect(
+      runSnapshotOnly(path.join(scratch, "nope"), backupsDir, 0),
+    ).rejects.toThrow(/does not exist/);
+
+    // The good older snapshot is still there: the guard ran before any copy
+    // or rotation, so a broken cron run can't eat history.
+    expect(await fs.readdir(backupsDir)).toEqual(["2020-01-01"]);
+  });
+
+  test("refuses an empty data dir", async () => {
+    const dataDir = path.join(scratch, "data");
+    await fs.ensureDir(dataDir);
+
+    await expect(
+      runSnapshotOnly(dataDir, path.join(scratch, "backups")),
+    ).rejects.toThrow(/is empty/);
   });
 });

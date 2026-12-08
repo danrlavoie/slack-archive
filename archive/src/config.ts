@@ -21,6 +21,7 @@ const CLI_OPTIONS = {
   "no-search": { type: "boolean" },
   "snapshot": { type: "boolean" },
   "snapshot-keep": { type: "string" },
+  "snapshot-only": { type: "boolean" },
   "include-files": { type: "boolean" },
   "help": { type: "boolean", short: "h" },
 } as const;
@@ -38,6 +39,8 @@ Options:
   --no-search                       Skip building the search index
   --snapshot                        Create a dated snapshot after archiving
   --snapshot-keep <n>               Dated snapshots to keep (default 5)
+  --snapshot-only                   Snapshot the current data dir without
+                                    archiving (no Slack API calls, no token)
   --include-files                   Include files/ media in backups/snapshots
   -h, --help                        Show this help
 
@@ -92,6 +95,14 @@ export const CHANNEL_TYPES =
 export const NO_BACKUP = cli.values["no-backup"] === true;
 export const NO_SEARCH = cli.values["no-search"] === true;
 export const SNAPSHOT_MODE = cli.values.snapshot === true;
+/**
+ * Take a dated snapshot of the existing data dir and exit, without archiving:
+ * no token, no Slack API calls, no pre-run safety backup. This is the mode a
+ * cron "copy the latest archive somewhere safe" job wants — `--snapshot`
+ * alone still runs a full archive pass first, which makes the snapshot
+ * hostage to that pass succeeding (and to Slack being reachable at all).
+ */
+export const SNAPSHOT_ONLY = cli.values["snapshot-only"] === true;
 export const SNAPSHOT_KEEP =
   (cli.values["snapshot-keep"] as string | undefined) ?? null;
 /**

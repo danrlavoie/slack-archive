@@ -8,7 +8,7 @@ import ora from "ora";
 // Internal utility imports
 import { logger } from "./utils/logger.js";
 import { createBackup, deleteBackup, deleteOlderBackups, pruneStaleBackups } from "./utils/backup.js";
-import { runSnapshot } from "./utils/snapshot.js";
+import { runSnapshot, runSnapshotOnly } from "./utils/snapshot.js";
 import { getUsers } from "./utils/data-load.js";
 
 // Internal config and constants
@@ -24,6 +24,7 @@ import {
   SLACK_ARCHIVE_DATA_PATH,
   SNAPSHOT_KEEP,
   SNAPSHOT_MODE,
+  SNAPSHOT_ONLY,
   USERS_DATA_PATH,
 } from "./config.js";
 
@@ -58,7 +59,31 @@ import {
 // Search index
 import { createSearchIndex } from "./search.js";
 
+/** --snapshot-keep, with the documented default and validation applied. */
+function snapshotKeep(): number {
+  const keep = SNAPSHOT_KEEP ? Number(SNAPSHOT_KEEP) : 5;
+  return Number.isFinite(keep) && keep > 0 ? keep : 5;
+}
+
 export async function main() {
+  // --snapshot-only: snapshot the existing data dir and exit. Deliberately
+  // ahead of the token/channel work so this cron path cannot be blocked by
+  // Slack being unreachable, a stale token, or an archive pass failing —
+  // the dated copy is the whole point of the job.
+  if (SNAPSHOT_ONLY) {
+    logger.info(
+      "Running in snapshot-only mode. No archiving will be performed."
+    );
+    const target = await runSnapshotOnly(
+      DATA_DIR,
+      BACKUPS_DIR,
+      snapshotKeep(),
+      { includeFiles: INCLUDE_FILES },
+    );
+    logger.info(`Snapshot created at ${target}`);
+    return;
+  }
+
   const lastSuccessfulArchive = await getLastSuccessfulRun();
   logger.info(`Welcome to slack-archive. ${lastSuccessfulArchive}`);
 
@@ -201,8 +226,7 @@ export async function main() {
 
     if (SNAPSHOT_MODE) {
       try {
-        const keep = SNAPSHOT_KEEP ? Number(SNAPSHOT_KEEP) : 5;
-        const target = await runSnapshot(DATA_DIR, BACKUPS_DIR, Number.isFinite(keep) && keep > 0 ? keep : 5, {
+        const target = await runSnapshot(DATA_DIR, BACKUPS_DIR, snapshotKeep(), {
           includeFiles: INCLUDE_FILES,
         });
         logger.info(`Snapshot created at ${target}`);
@@ -216,12 +240,14 @@ export async function main() {
 
     logger.info("Archive process complete");
   } catch (error) {
-    logger.error("Archive process failed", { error });
+    logger.error("Archive process failed", { error: String(error) });
     throw error;
   }
 }
 
 main().catch((error) => {
-  logger.error("Exiting due to error", { error });
+  // String(error), not { error }: a plain Error's `message` is non-enumerable,
+  // so winston's JSON format serializes it as {} and the reason is lost.
+  logger.error("Exiting due to error", { error: String(error) });
   process.exit(1);
 });
