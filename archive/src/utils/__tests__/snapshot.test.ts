@@ -21,7 +21,31 @@ afterEach(async () => {
 });
 
 describe("createSnapshot", () => {
-  test("copies dataDir into backupsDir/YYYY-MM-DD", async () => {
+  test("copies dataDir into backupsDir/YYYY-MM-DD, excluding files/ by default", async () => {
+    const dataDir = path.join(scratch, "data");
+    const backupsDir = path.join(scratch, "backups");
+    await fs.ensureDir(dataDir);
+    await fs.writeFile(path.join(dataDir, "foo.json"), '{"hi":1}');
+    await fs.ensureDir(path.join(dataDir, "files", "C123"));
+    await fs.writeFile(path.join(dataDir, "files", "C123", "a.txt"), "hello");
+    // Prefix safety: dirs that merely start with "files" must be copied.
+    await fs.ensureDir(path.join(dataDir, "files-archive"));
+    await fs.writeFile(path.join(dataDir, "files-archive", "b.txt"), "keep");
+
+    await createSnapshot(dataDir, backupsDir, new Date("2026-04-12T10:00:00Z"));
+
+    const target = path.join(backupsDir, "2026-04-12");
+    expect(await fs.pathExists(target)).toBe(true);
+    expect(await fs.readFile(path.join(target, "foo.json"), "utf8")).toBe('{"hi":1}');
+    // Media tree excluded in the metadata-only default.
+    expect(await fs.pathExists(path.join(target, "files"))).toBe(false);
+    // ...but lookalike names survive.
+    expect(
+      await fs.readFile(path.join(target, "files-archive", "b.txt"), "utf8"),
+    ).toBe("keep");
+  });
+
+  test("includes the files/ media tree when includeFiles is true", async () => {
     const dataDir = path.join(scratch, "data");
     const backupsDir = path.join(scratch, "backups");
     await fs.ensureDir(dataDir);
@@ -29,11 +53,11 @@ describe("createSnapshot", () => {
     await fs.ensureDir(path.join(dataDir, "files", "C123"));
     await fs.writeFile(path.join(dataDir, "files", "C123", "a.txt"), "hello");
 
-    await createSnapshot(dataDir, backupsDir, new Date("2026-04-12T10:00:00Z"));
+    await createSnapshot(dataDir, backupsDir, new Date("2026-04-12T10:00:00Z"), {
+      includeFiles: true,
+    });
 
     const target = path.join(backupsDir, "2026-04-12");
-    expect(await fs.pathExists(target)).toBe(true);
-    expect(await fs.readFile(path.join(target, "foo.json"), "utf8")).toBe('{"hi":1}');
     expect(
       await fs.readFile(path.join(target, "files", "C123", "a.txt"), "utf8"),
     ).toBe("hello");

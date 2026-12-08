@@ -1,4 +1,5 @@
 import { AUTOMATIC_MODE, BACKUPS_DIR, DATA_DIR, NO_BACKUP } from "../config.js";
+import { copyFilter, SnapshotOptions } from "./snapshot.js";
 import fs from "fs-extra";
 import { rimraf } from "rimraf";
 import path from "path";
@@ -71,7 +72,10 @@ function wait(ms = 250) {
  * @param backupDir Path to the backup directory where the data will be copied.
  * @returns {Promise<void>} Promise that resolves when the backup is created or skipped.
  */
-export async function createBackup(backupDir: string) {
+export async function createBackup(
+    backupDir: string,
+    options: SnapshotOptions = {},
+) {
     logger.debug('Creating backup');
     if (NO_BACKUP) {
         logger.info("Skipping backup creation due to NO_BACKUP flag.");
@@ -91,7 +95,9 @@ export async function createBackup(backupDir: string) {
 
     logger.info(`Existing data directory found. Creating backup: ${backupDir}`);
 
-    await fs.copy(DATA_DIR, backupDir);
+    await fs.copy(DATA_DIR, backupDir, {
+        filter: copyFilter(DATA_DIR, options.includeFiles ?? false),
+    });
 
     logger.info(`Backup created.`);
 }

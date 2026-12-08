@@ -36,6 +36,14 @@ export const CHANNEL_TYPES = getCliParameter("--channel-types");
 export const NO_BACKUP = findCliParameter("--no-backup");
 export const NO_SEARCH = findCliParameter("--no-search");
 export const SNAPSHOT_MODE = findCliParameter("--snapshot");
+export const SNAPSHOT_KEEP = getCliParameter("--snapshot-keep");
+/**
+ * Include data/files/ media in the pre-run safety backup and in snapshots.
+ * Default (off) makes backups metadata-only (~3% of the data dir): media is
+ * append-only — the archiver never rewrites or deletes files/ — so it only
+ * needs replication (3-2-1 mirror), not in-app versioned copies.
+ */
+export const INCLUDE_FILES = findCliParameter("--include-files");
 export const EXCLUDE_CHANNELS = getCliParameter("--exclude-channels");
 export const BASE_DIR = process.cwd();
 export const OUT_DIR = path.join(BASE_DIR, process.env.ARCHIVE_OUT_DIR || "slack-archive");

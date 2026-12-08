@@ -118,21 +118,49 @@ ESLint 9 → 10, `@vitejs/plugin-react` 4 → 6, `@types/node` 20/24 → 26;
 need QA); CI actions still target deprecated Node 20 runtime
 (`actions/checkout@v4`, `setup-node@v4`, `docker/build-push-action@v6`).
 
-## 3. Rethink backup strategy in light of 3-2-1
+## 3. Rethink backup strategy in light of 3-2-1 — ✅ IMPLEMENTED (2026-12-08)
 
-Dan is building a 3-2-1 scheme that syncs the whole appdata dir off-box,
-which covers most redundancy needs. The original reason for rotating weekly
-snapshots was fear of a bad sync destroying the working archive. Goal: keep
-protection against "archive run corrupts/deletes the working DB" without
-maintaining gigabytes of duplicate media. Ideas to evaluate:
+**Model chosen: split by mutability.** Measured composition of the data
+dir: `files/` media = 97% of bytes, JSON metadata = 3% (local archive:
+623 MB media / 19.5 MB JSON; production ≈ 4.45 GB / ~150 MB). Media is
+append-only — the archiver never rewrites or deletes it — so it needs
+*replication* (Dan's 3-2-1 rsync of appdata), not in-app versioned copies.
+Metadata is rewritten on every run and is the only thing a bad merge or a
+wipe can destroy — it needs *versioning*, and it's tiny.
 
-- Smaller safety surface: snapshot only JSON metadata, not `files/`
-  (media is append-only by nature; metadata is what a bad merge can ruin).
-- Hardlink-based snapshots (`cp -al`) on XFS — but only safe if writers
-  replace files atomically (write-temp-then-rename); audit `write.ts`.
-- Reduce weekly snapshot count now that 3-2-1 sync exists (e.g. keep 2-3).
-- Daily runs could use `--no-backup` once weekly snapshots + 3-2-1 give
-  a recent recovery point.
+Implementation: the pre-run safety backup and
+`--snapshot` snapshots are **metadata-only by default** (JSONs + avatars +
+emojis; `files/` excluded via a shared copy filter). Escape hatches:
+
+- `--include-files` — include `files/` media in the safety backup and
+  snapshots (use for an occasional full frozen copy, e.g. quarterly).
+- `--snapshot-keep N` — rotation count (default 5); cadence and count are
+  now purely cron-side decisions. Daily snapshots with keep 14 cut the
+  metadata recovery point from 7 days to 1 at ~150 MB/day.
+
+Restore story: copy the JSONs/avatars/emojis from a snapshot back into
+`data/`, take `files/` from any 3-2-1 mirror. Media never changes, so any
+mirror copy is valid.
+
+Options rejected (reasoning preserved):
+
+- **Compression as primary strategy** — media is already-compressed
+  (GIF/MP4/PNG) and is 97% of bytes, so full-snapshot compression saves
+  ~3%; compressed archives also defeat rsync delta transfer. Fine as a
+  later touch at the corgi-backup layer (150 MB of JSON → ~15 MB zstd),
+  unnecessary in-app.
+- **Hardlink dedupe** — requires converting every writer to atomic
+  temp+rename (`outputFileSync` truncates in place, which would corrupt
+  hardlinked snapshot copies), and hardlinks don't survive rsync to
+  corgi-backup or the remote servers (they expand back to full copies).
+  High complexity, downstream savings ≈ zero.
+
+**Remaining ops recommendation (outside this repo):** Dan's corgi-backup
+rsync is a plain mirror, which faithfully propagates deletions/corruption —
+exactly his "overwrite a clean copy with nothing" fear. Add versioning at
+that layer: e.g. `rsync -a --delete --backup --backup-dir=/mnt/user/corgi-backup/prev/`
+(or btrfs/ZFS snapshots on the backup target). Then even if in-app
+snapshots were dropped entirely, the mirror would still be a real backup.
 
 ## 4. Code quality audit
 

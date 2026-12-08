@@ -3,22 +3,48 @@ import path from "node:path";
 import { format } from "date-fns";
 
 /**
+ * fs.copy filter that skips `dataDir/files` unless `includeFiles` is set.
+ *
+ * The files/ tree is append-only — the archiver never rewrites or deletes
+ * media, only adds to it — and it holds ~97% of the archive's bytes. Media
+ * therefore needs replication (the 3-2-1 rsync of appdata), not in-app
+ * versioned copies; excluding it makes backups and snapshots metadata-only
+ * (~3% of the data dir) while still covering everything a run can corrupt.
+ */
+export function copyFilter(dataDir: string, includeFiles: boolean) {
+  return (src: string) => {
+    if (includeFiles) return true;
+    const rel = path.relative(dataDir, src);
+    return rel !== "files" && !rel.startsWith(`files${path.sep}`);
+  };
+}
+
+export interface SnapshotOptions {
+  /** Include data/files/ media in the snapshot (default: metadata only). */
+  includeFiles?: boolean;
+}
+
+/**
  * Copies `dataDir` into `backupsDir/YYYY-MM-DD/`, where the date comes
  * from the caller (injected for testability). If the target dir already
  * exists (e.g. a same-day re-snapshot), it is removed first so the
  * result is an exact mirror of the current dataDir, not a merge.
+ * By default the `files/` media tree is excluded (see copyFilter).
  */
 export async function createSnapshot(
   dataDir: string,
   backupsDir: string,
   date: Date,
+  options: SnapshotOptions = {},
 ): Promise<string> {
   const dateDir = format(date, "yyyy-MM-dd");
   const target = path.join(backupsDir, dateDir);
 
   await fs.ensureDir(backupsDir);
   await fs.remove(target);
-  await fs.copy(dataDir, target);
+  await fs.copy(dataDir, target, {
+    filter: copyFilter(dataDir, options.includeFiles ?? false),
+  });
 
   return target;
 }
@@ -61,8 +87,9 @@ export async function runSnapshot(
   dataDir: string,
   backupsDir: string,
   keep: number = 5,
+  options: SnapshotOptions = {},
 ): Promise<string> {
-  const target = await createSnapshot(dataDir, backupsDir, new Date());
+  const target = await createSnapshot(dataDir, backupsDir, new Date(), options);
   await rotateSnapshots(backupsDir, keep);
   return target;
 }

@@ -18,8 +18,10 @@ import {
   CHANNELS_DATA_PATH,
   DATA_DIR,
   EMOJIS_DATA_PATH,
+  INCLUDE_FILES,
   SEARCH_FILE_PATH,
   SLACK_ARCHIVE_DATA_PATH,
+  SNAPSHOT_KEEP,
   SNAPSHOT_MODE,
   USERS_DATA_PATH,
 } from "./config.js";
@@ -78,9 +80,11 @@ export async function main() {
       await pruneStaleBackups(BACKUPS_DIR);
     }
 
-    // Create a backup of the existing data directory
+    // Create a backup of the existing data directory. Metadata-only by
+    // default: media (files/) is append-only and covered by the 3-2-1
+    // mirror of appdata; only --include-files copies it.
     const backupDir = path.join(BACKUPS_DIR, `data_backup_${Date.now()}`);
-    await createBackup(backupDir);
+    await createBackup(backupDir, { includeFiles: INCLUDE_FILES });
 
     // Load existing data
     const channelsAndAuth = await getSlackArchiveData();
@@ -175,7 +179,10 @@ export async function main() {
 
     if (SNAPSHOT_MODE) {
       try {
-        const target = await runSnapshot(DATA_DIR, BACKUPS_DIR);
+        const keep = SNAPSHOT_KEEP ? Number(SNAPSHOT_KEEP) : 5;
+        const target = await runSnapshot(DATA_DIR, BACKUPS_DIR, Number.isFinite(keep) && keep > 0 ? keep : 5, {
+          includeFiles: INCLUDE_FILES,
+        });
         logger.info(`Snapshot created at ${target}`);
       } catch (snapshotError) {
         // Archive already succeeded; don't let snapshot failure taint the run.
