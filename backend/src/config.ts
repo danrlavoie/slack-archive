@@ -12,9 +12,7 @@ export const FRONTEND_DIST_DIR = process.env.FRONTEND_DIST_DIR
   ? path.resolve(process.env.FRONTEND_DIST_DIR)
   : path.join(__dirname, '../../frontend/dist');
 
-export const FILES_DIR = path.join(DATA_DIR, 'files');
 export const EMOJIS_DIR = path.join(DATA_DIR, 'emojis');
-export const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
 
 export const CHANNELS_DATA_PATH = path.join(DATA_DIR, 'channels.json');
 export const USERS_DATA_PATH = path.join(DATA_DIR, 'users.json');
