@@ -15,8 +15,8 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@slack/web-api": "^7.9.2",
-    "zod": "^3.24.0"
+    "@slack/web-api": "^8.6.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "typescript": "~5.8.3"

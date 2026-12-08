@@ -95,19 +95,28 @@ docs.slack.dev method pages, the official changelog, and the npm registry.
 - Docs moved: `api.slack.com/methods/...` → `docs.slack.dev/reference/methods/...`
   (old URLs redirect).
 
-**Optional follow-ups identified (not yet done):**
+**Follow-ups — ✅ DONE (2026-12-08):** all three were implemented along with a
+workspace-wide dependency refresh (`pnpm audit`: 121 vulnerabilities → 0):
 
-1. Bump `@slack/web-api` `^7.9.2` → `^8.6.0` (low risk, keeps us on a
-   maintained major; v7 frozen since Jul 2026).
-2. **Security: `downloadURL()` in `archive/src/slack.ts` attaches the
-   Bearer token to any `authorize: true` URL with no host check, and
-   node-fetch follows redirects with headers intact.** Official guidance
-   (docs.slack.dev/messaging/working-with-files) says never send the Slack
-   token to external/remote-file hosts — add a `files.slack.com`-host
-   allowlist before setting the header and drop it on non-Slack redirects.
-3. Guard against the documented silent-failure mode: missing/stripped auth
-   yields HTTP 200 with an HTML sign-in page, which would get saved as the
-   "file" — sanity-check downloaded bytes (reject HTML for non-HTML types).
+1. `@slack/web-api` bumped to `^8.6.0` (archiver + types). No code changes
+   needed — deep type paths and `paginate()` unchanged in v8.
+2. `downloadURL()` reworked: Bearer token only sent to Slack-owned hosts
+   (`files.slack.com` / `*.slack.com`), redirects followed manually with the
+   allowlist re-evaluated per hop, node-fetch dropped in favor of native
+   fetch, non-2xx responses no longer written to disk.
+3. HTML-trap guard: `text/html` responses rejected unless the file's Slack
+   mimetype is HTML. Emoji downloads now pass `authorize: false` (public
+   CDN, no token sent).
+4. Also: token redaction in logs (`redactToken()`), zod 3 → 4.6.6 (types
+   package only — two-arg `z.record` was already the v4 API), in-range
+   refresh of all manifests (react-router-dom 7.18.7 closes 15 high
+   advisories, axios 1.22.0 closes 36, vite 6.4.6, vitest 4.1.12, etc.).
+
+**Deferred (next image/tooling pass):** Express 4 → 5 + `@types/express` 5;
+ESLint 9 → 10, `@vitejs/plugin-react` 4 → 6, `@types/node` 20/24 → 26;
+`emoji-datasource` 15 → 16 and `html-react-parser` 5 → 6 (runtime majors,
+need QA); CI actions still target deprecated Node 20 runtime
+(`actions/checkout@v4`, `setup-node@v4`, `docker/build-push-action@v6`).
 
 ## 3. Rethink backup strategy in light of 3-2-1
 
@@ -130,8 +139,9 @@ maintaining gigabytes of duplicate media. Ideas to evaluate:
 Fresh-eyes review of the whole repo (much of it written with older Claude
 models). Areas already flagged:
 
-- `archive/src/utils/prompt.ts:14` logs the Slack token verbatim
-  (`Using token xoxp-...`) — should be redacted.
+- ~~`archive/src/utils/prompt.ts:14` + `slack.ts` logged the Slack token
+  verbatim~~ — ✅ fixed 2026-12-08 (`redactToken()`, env-token log no longer
+  includes the token).
 - CLI flags are parsed ad-hoc from `process.argv` in `config.ts` — no
   `--help`, no validation, unknown flags silently ignored (this is how the
   stale image ran `--snapshot` as a no-op without anyone noticing).
