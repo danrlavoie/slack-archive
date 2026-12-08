@@ -41,4 +41,11 @@ RUN pnpm install --frozen-lockfile --prod --filter slack-archive-backend...
 
 EXPOSE 3100
 ENV NODE_ENV=production
+
+# Don't run as root. The server only reads the (read-only) archive mount
+# and writes nothing, so the unprivileged `node` user suffices. If your
+# appdata files aren't world-readable, chmod -R a+rX the data dir or set
+# `user: "0"` in compose as a fallback.
+USER node
+
 CMD ["node", "backend/dist/server.js"]

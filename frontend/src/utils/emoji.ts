@@ -1,6 +1,5 @@
 const _unicodeEmoji: Record<string, string> = {};
 
-// We'll need to install and import emoji-datasource
 import emojiData from 'emoji-datasource';
 
 export function initUnicodeEmoji() {
@@ -8,6 +7,12 @@ export function initUnicodeEmoji() {
     _unicodeEmoji[emoji.short_name as string] = emoji.unified;
   }
 }
+
+// Populate the lookup at module load. Without this, isEmojiUnicode()
+// always returns false and every standard unicode reaction falls back to
+// /api/emoji/<name> (which only serves custom archived emoji) and renders
+// as a broken image.
+initUnicodeEmoji();
 
 export function isEmojiUnicode(name: string) {
   return !!_unicodeEmoji[name];

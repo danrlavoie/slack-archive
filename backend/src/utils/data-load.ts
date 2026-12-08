@@ -8,9 +8,9 @@ import {
   SEARCH_DATA_PATH,
   USERS_DATA_PATH
 } from '../config.js';
-import type { Message, User, Channel, SearchIndex } from '@slack-archive/types';
+import type { ArchiveMessage, User, Channel, SearchIndex } from '@slack-archive/types';
 
-export const messagesCache: Record<string, Message[]> = {};
+export const messagesCache: Record<string, ArchiveMessage[]> = {};
 
 async function getFile<T>(filePath: string, returnIfEmpty: T): Promise<T> {
   if (!fs.existsSync(filePath)) {
@@ -20,12 +20,12 @@ async function getFile<T>(filePath: string, returnIfEmpty: T): Promise<T> {
   return data;
 }
 
-export async function getMessages(channelId: string, cachedOk = false): Promise<Message[]> {
+export async function getMessages(channelId: string, cachedOk = false): Promise<ArchiveMessage[]> {
   if (cachedOk && messagesCache[channelId]) {
     return messagesCache[channelId];
   }
   const filePath = getChannelDataFilePath(channelId);
-  messagesCache[channelId] = await getFile<Message[]>(filePath, []);
+  messagesCache[channelId] = await getFile<ArchiveMessage[]>(filePath, []);
   return messagesCache[channelId];
 }
 
@@ -58,6 +58,12 @@ export async function readJSON<T>(filePath: string): Promise<T> {
 
 export async function getEmojiFile(name: string): Promise<string | null> {
   try {
+    // Defense in depth against path traversal via URI-decoded names:
+    // routes validate the charset, but refuse anything that could escape
+    // EMOJIS_DIR (no '.', '/', '%', ...) before joining.
+    if (!/^[A-Za-z0-9_+:-]+$/.test(name)) {
+      return null;
+    }
     // Try common extensions
     for (const ext of ['.png', '.gif', '.jpg']) {
       const fullPath = path.join(EMOJIS_DIR, `${name}${ext}`);

@@ -10,6 +10,9 @@ backend/dist/
 frontend/dist/
 packages/types/dist/
 
+# Local run capture
+archive/archiver.out
+
 # Editor / tool settings
 .claude/
 .superpowers/

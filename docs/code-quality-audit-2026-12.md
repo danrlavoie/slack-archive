@@ -13,13 +13,13 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
 - 🔴 **`shouldMergeFiles()` wipes everything on "No"** — `fs.emptyDirSync(OUT_DIR)`
   (prompt.ts:62) deletes data + backups + `config/.token` behind a single
   interactive confirm. Scope to DATA_DIR at most, double-confirm.
-- 🔴 **CI never runs tests** — `ci.yml` validate = `pnpm -r build` +
+- 🔴 ~~**CI never runs tests**~~ — ✅ FIXED 2026-12-08 (`pnpm -r test` added to the validate job) — `ci.yml` validate = `pnpm -r build` +
   frontend lint; all 55+ tests run nowhere. Add `pnpm -r test`.
 - 🟠 **One bad file aborts the whole run** — corrupted `slack-archive.json`
   throws uncaught (read.ts:50); a missing emoji file →
   `getEmojiFilePath()` returns undefined → `filePath!` →
   `fs.existsSync(undefined)` throws (slack.ts:206). Isolate per-unit.
-- 🟠 **`downloadURL()` has zero tests** despite being the security-critical
+- 🟠 ~~**`downloadURL()` has zero tests**~~ — ✅ FIXED 2026-12-08 (11 mocked-fetch tests: allowlist, redirect hops, HTML trap, non-2xx, dedupe) despite being the security-critical
   download path hardened this week. Add mocked-fetch tests.
 - 🟡 Ad-hoc CLI parsing (config.ts) — no `--help`, unknown flags silently
   ignored (the amplifier of the stale-image incident). Use `util.parseArgs`.
@@ -33,7 +33,7 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
   `getMessageJsonFiles` silently indexes nothing when channels.json is
   absent (comment promises a regex fallback that doesn't exist);
   pretty-printed output bloats ~10x.
-- ⚪ Dead code: archive `getSearchFile()` + `SEARCH_DATA_PATH` (legacy
+- ⚪ Dead code: archive `getSearchFile()` — partially addressed: `archiver.out` gitignored 2026-12-08 + `SEARCH_DATA_PATH` (legacy
   `search.js`, magic `slice(21)`) (data-load.ts:58-69); archive
   `getEmoji()` (data-load.ts:50); `SearchFileSchema`/`SearchFile`/
   `SearchMessageSchema`/`SearchMessage` in packages/types (unimported
@@ -47,18 +47,18 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
 
 **Security:**
 
-- 🔴 **Path traversal in `/api/messages/:channelId`** — Express URI-decodes
+- 🔴 ~~**Path traversal in `/api/messages/:channelId`**~~ — ✅ FIXED 2026-12-08 — Express URI-decodes
   params; `path.join(DATA_DIR, ${channelId}.json)` (config.ts:24-26) with
   `..%2F` reaches any `.json` the node process can read, unauthenticated.
   Validate against Slack channel-ID format and/or assert the resolved
   path stays under DATA_DIR.
-- 🔴 **Path traversal in `/api/emoji/:name`** — `path.join(EMOJIS_DIR,
+- 🔴 ~~**Path traversal in `/api/emoji/:name`**~~ — ✅ FIXED 2026-12-08 — `path.join(EMOJIS_DIR,
   ${name}${ext})` (data-load.ts:59-73, server.ts:72-83) serves any
   .png/.gif/.jpg on the filesystem. Validate the emoji-name charset.
-- 🟡 **`cors()` with defaults on an unauthenticated API** (server.ts:19) —
+- 🟡 ~~**`cors()` with defaults on an unauthenticated API**~~ — ✅ FIXED 2026-12-08 (cors() and express.json() removed) (server.ts:19) —
   any website open in a LAN browser can read the whole archive
   cross-origin. SPA is same-origin; drop cors() or pin the origin.
-- 🟡 Web container runs as root, no `USER node` (docker/web.Dockerfile);
+- 🟡 ~~Web container runs as root~~ — ✅ FIXED 2026-12-08 (`USER node` in web.Dockerfile; watch appdata read perms on deploy) (docker/web.Dockerfile);
   combined with the mounted archive.
 - 🟡 No SIGTERM handling / no `init: true` → `docker stop` SIGKILLs after
   10s (server.ts:101, docker-compose.yml).
@@ -66,12 +66,12 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
 
 **Correctness:**
 
-- 🟠 **The test suite lies**: `pnpm test` reports "20 passed" but only 10
+- 🟠 ~~**The test suite lies**~~ — ✅ FIXED 2026-12-08 (backend vitest.config.ts with src-scoped include; build now rimrafs dist): `pnpm test` reports "20 passed" but only 10
   source tests exist — vitest picks up the stale compiled copy in
   `dist/utils/__tests__/`. Verified live (verbose reporter shows each test
   running twice). Fix: exclude `dist/**` in vitest config + clean dist
   in the build script.
-- 🟠 **Stale `dist/types/slack.js`** — compiled orphan from a deleted
+- 🟠 ~~**Stale `dist/types/slack.js`**~~ — ✅ FIXED 2026-12-08 (clean-build script; orphan deleted) — compiled orphan from a deleted
   module, copied into the production Docker image every build.
 - 🟠 **`messagesCache` is write-only** — `cachedOk` defaults false and no
   caller passes it; every request re-reads and re-caches full channel
@@ -83,17 +83,17 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
   a stray newer message at index 0 breaks the binary-search precondition.
 - 🟠 Duplicate-ts after-cursor skips only one match (paginate.ts:62) —
   client can re-anchor and infinite-scroll-loop.
-- 🟠 Repeated query params become arrays; `as` casts hide it → silent
+- 🟠 ~~Repeated query params become arrays~~ — ✅ FIXED 2026-12-08 (cursor/limit validation, 400 on bad input); `as` casts hide it → silent
   mis-pagination instead of 400 (server.ts:36-37).
-- 🟠 All six catch blocks discard the error — 500s are undiagnosable in
+- 🟠 ~~All six catch blocks discard the error~~ — ✅ FIXED 2026-12-08 (console.error with route context) — 500s are undiagnosable in
   Docker logs; default handler leaks stack traces outside prod.
 - 🟠 `app.get('*')` is Express-5-incompatible (path-to-regexp v8) —
   blocks the planned express 5 bump; `/api` exact path falls to index.html.
-- 🟠 `getMessages` typed `Message[]` but files contain `ArchiveMessage[]`
+- 🟠 ~~`getMessages` typed `Message[]`~~ — ✅ FIXED 2026-12-08 (ArchiveMessage[])
   (replies invisible to types) (data-load.ts:23 vs types).
 - 🟠 `express.static('/static')` + sync `existsSync` per request — event
   loop stalls on cold storage (data-load.ts:16,45,63-67).
-- ⚪ `express.json()` mounted on a read-only GET API; unused exports
+- ⚪ ~~`express.json()` mounted on a read-only GET API~~ — ✅ FIXED 2026-12-08 (removed); unused exports
   (`readFile`, `FILES_DIR`, `AVATARS_DIR`); only paginate has tests — no
   route/traversal/cursor-array coverage anywhere.
 
@@ -101,7 +101,7 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
 
 **Critical:**
 
-- 🔴 **`initUnicodeEmoji()` is never called** (utils/emoji.ts:6, grep: zero
+- 🔴 ~~**`initUnicodeEmoji()` is never called**~~ — ✅ FIXED 2026-12-08 (invoked at module load) (utils/emoji.ts:6, grep: zero
   call sites) — every standard unicode reaction renders as a broken
   image, because Emoji.tsx falls back to `/api/emoji/<name>` which only
   serves custom archived emoji. The bundled emoji-datasource JSON is
@@ -109,7 +109,7 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
 
 **High:**
 
-- 🔴 **Stored XSS in search results** — `dangerouslySetInnerHTML={{
+- 🔴 ~~**Stored XSS in search results**~~ — ✅ FIXED 2026-12-08 (dangerouslySetInnerHTML removed; matches render as real <mark> nodes) — `dangerouslySetInnerHTML={{
   __html: highlightMatch(snippet, query) }}` (SearchResults.tsx:107-109)
   with unescaped message text; any workspace member's posted HTML executes
   in every archive viewer's browser, same-origin with the API. Escape the

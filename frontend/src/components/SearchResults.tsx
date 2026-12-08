@@ -17,11 +17,19 @@ function formatTs(ts: string): string {
   return date.toLocaleString();
 }
 
-function highlightMatch(text: string, query: string): string {
-  if (!query) return text;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`(${escaped})`, 'gi');
-  return text.replace(regex, '<mark>$1</mark>');
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Splits the snippet into [before, match, between, match, after] parts.
+ * The caller renders matches inside a real <mark> element, so React
+ * escapes everything — never assemble HTML strings for message text
+ * (it is user-generated and executes in every archive viewer's browser).
+ */
+function highlightParts(text: string, query: string): string[] {
+  if (!query) return [text];
+  return text.split(new RegExp(`(${escapeRegExp(query)})`, 'gi'));
 }
 
 export const SearchResults = () => {
@@ -103,10 +111,11 @@ export const SearchResults = () => {
                     #{result.channelName}
                     {result.thread_ts && <span className="search-result-thread"> · in thread</span>}
                   </div>
-                  <div
-                    className="search-result-text"
-                    dangerouslySetInnerHTML={{ __html: highlightMatch(snippet, query) }}
-                  />
+                  <div className="search-result-text">
+                    {highlightParts(snippet, query).map((part, i) =>
+                      i % 2 === 1 ? <mark key={i}>{part}</mark> : <span key={i}>{part}</span>
+                    )}
+                  </div>
                   <div className="search-result-meta">{formatTs(result.ts ?? result.id)}</div>
                 </Link>
               </li>

@@ -22,5 +22,13 @@ export const EMOJIS_DATA_PATH = path.join(DATA_DIR, 'emojis.json');
 export const SEARCH_DATA_PATH = path.join(DATA_DIR, 'search-index.json');
 
 export const getChannelDataFilePath = (channelId: string): string => {
-  return path.join(DATA_DIR, `${channelId}.json`);
+  const filePath = path.join(DATA_DIR, `${channelId}.json`);
+  // Defense in depth against path traversal (e.g. URI-decoded "..%2F"):
+  // callers validate the ID charset, but if anything slips through, a
+  // normalized path escaping DATA_DIR throws instead of reading a file
+  // outside the archive.
+  if (!filePath.startsWith(DATA_DIR + path.sep)) {
+    throw new Error(`Invalid channel ID: ${channelId}`);
+  }
+  return filePath;
 };
