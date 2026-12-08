@@ -69,11 +69,45 @@ container's writable layer until it filled. Check `docker ps -as` size.
 
 ---
 
-## 2. Slack API currency check (web research)
+## 2. Slack API currency check (web research) — ✅ COMPLETE (2026-12-07)
 
-Verify the archiver's Slack API usage (methods in `archive/src/slack.ts`,
-`@slack/web-api` v7) against current Slack docs: still supported? anything
-deprecated or sunscheduled? Adjust if needed.
+**Verdict: everything the archiver uses is fully supported; no deprecations
+announced. No changes required to keep working.** Verified against
+docs.slack.dev method pages, the official changelog, and the npm registry.
+
+- `auth.test`, `conversations.list`, `conversations.history`,
+  `conversations.replies`, `users.info`, `emoji.list` — all ✅ supported,
+  all document user tokens (`xoxp`) as current. No sunset notices.
+- **Rate limits:** May 29 2025 changelog moved `conversations.history`/
+  `conversations.replies` Tier 3 → Tier 1 (1 req/min, limit=15) for
+  *commercially distributed non-Marketplace* apps. **Internal customer-built
+  apps are explicitly exempt** — this archiver keeps 50+ req/min with
+  limit up to 1000. Constraint: never activate public/commercial
+  distribution for the Slack app, or bulk archiving becomes impractical.
+- **User tokens:** no deprecation announced; still the documented pattern.
+- Classic-app deprecation paused (not applicable — README flow builds a
+  granular app). `files.upload` retired (archiver never uploads).
+  GET-with-body 400 change (Feb 2027) doesn't apply (SDK sends POSTs).
+- **`@slack/web-api` v7 is the old major:** v8.0.0 shipped Jul 2026,
+  current 8.6.0 (Dec 2026). v8 = axios→native fetch, Node ≥20, removed
+  methods (`files.upload`, `rtm.start`, `workflows.*`) — none used here;
+  `paginate()` unchanged. Migration is essentially a version bump.
+- Docs moved: `api.slack.com/methods/...` → `docs.slack.dev/reference/methods/...`
+  (old URLs redirect).
+
+**Optional follow-ups identified (not yet done):**
+
+1. Bump `@slack/web-api` `^7.9.2` → `^8.6.0` (low risk, keeps us on a
+   maintained major; v7 frozen since Jul 2026).
+2. **Security: `downloadURL()` in `archive/src/slack.ts` attaches the
+   Bearer token to any `authorize: true` URL with no host check, and
+   node-fetch follows redirects with headers intact.** Official guidance
+   (docs.slack.dev/messaging/working-with-files) says never send the Slack
+   token to external/remote-file hosts — add a `files.slack.com`-host
+   allowlist before setting the header and drop it on non-Slack redirects.
+3. Guard against the documented silent-failure mode: missing/stripped auth
+   yields HTTP 200 with an HTML sign-in page, which would get saved as the
+   "file" — sanity-check downloaded bytes (reject HTML for non-HTML types).
 
 ## 3. Rethink backup strategy in light of 3-2-1
 
