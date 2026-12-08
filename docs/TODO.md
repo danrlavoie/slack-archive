@@ -187,7 +187,35 @@ reliability) is at the bottom of the audit doc.
 
 **Batches 1 + 2 ✅ fixed 2026-12-08 (commit `32ba70c`)** — traversals, XSS,
 unicode emoji, cors/json removal, query-param validation, error logging,
-`USER node`, honest backend test count, clean builds, CI test step,
-`downloadURL` unit tests, `archiver.out` gitignored. Batch 3 (frontend
-error states + channel-switch race, backend cache, search caching,
-paginate edge cases) and the deferred dependency majors remain.
+`USER node` (web), honest backend test count, clean builds, CI test step,
+`downloadURL` unit tests, `archiver.out` gitignored.
+
+**Batch 3 ✅ fixed 2026-12-08 (commit `3388ed9` / `6aa58ce`)** — frontend
+error states + cross-channel race, backend write-only cache removed,
+search mtime caching, paginate edge cases (regression-tested),
+graceful shutdown, healthcheck.
+
+**Batch 4 ✅ fixed 2026-12-08 (commits `c34d311` / `317f341` / `6dc89c3`)** —
+every remaining low/medium audit item. Details in the audit doc.
+Behavior changes worth knowing:
+
+- **Search index format changed** (keys are now `<file>:<ts>`, compact
+  JSON). The backend serves old and new shapes unchanged, and the
+  frontend never reads the key, so a deployed old index keeps working
+  until the next archiver run rewrites it.
+- **CLI is now strict**: unknown flags hard-fail with usage (`--help`
+  added). `--no-search` actually works now (was parsed but never
+  consumed). Interactive/cron invocations using only documented flags
+  are unaffected.
+- **Avatars are no longer force-refetched every run** — delete a
+  user's avatar file to refresh it.
+- **Archiver container runs as `USER node` (uid 1000)** — before
+  deploying the new archiver image to Corgi, the bind-mounted appdata
+  must be writable by uid 1000:
+  `chown -R 1000:100 /mnt/user/appdata/slack-archive`
+  Otherwise the daily run fails with EACCES on every write.
+
+**Still open** (deliberately deferred): ChannelView scroll/observer
+refactor + virtualization (high regression risk, no value until
+channels get huge); server-side `?q=` filtering of the search index;
+deferred dependency majors below.
