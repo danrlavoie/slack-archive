@@ -108,4 +108,38 @@ describe('paginateMessages', () => {
     expect(result.hasOlder).toBe(false);
     expect(result.hasNewer).toBe(false);
   });
+
+  test('mostly-ascending input with a stray newest message at the start is fully sorted', () => {
+    // A late-merged thread reply: first/last sampling would pass
+    // ("1000 < 1019"), but the stray 2000 message breaks the binary
+    // search precondition. The full scan must detect and sort it.
+    const scrambled = [
+      { ts: '2000.000000', type: 'message', text: 'stray' },
+      ...makeMessages(20),
+    ] as ArchiveMessage[];
+
+    const result = paginateMessages(scrambled, { before: '1015.000000' }, 5);
+    expect(result.messages.map(m => m.ts)).toEqual([
+      '1010.000000', '1011.000000', '1012.000000', '1013.000000', '1014.000000',
+    ]);
+    expect(result.hasOlder).toBe(true);
+    expect(result.hasNewer).toBe(true);
+  });
+
+  test('after cursor skips ALL messages sharing the cursor ts', () => {
+    // Duplicate ts values (possible in Slack imports): skipping only the
+    // first would leak the second into the next page and let clients
+    // re-anchor on it forever.
+    const withDupes: ArchiveMessage[] = [
+      { ts: '1010.000000', type: 'message', text: 'a' },
+      { ts: '1010.000000', type: 'message', text: 'b' },
+      { ts: '1010.000000', type: 'message', text: 'c' },
+      { ts: '1011.000000', type: 'message', text: 'd' },
+      { ts: '1012.000000', type: 'message', text: 'e' },
+    ] as ArchiveMessage[];
+
+    const result = paginateMessages(withDupes, { after: '1010.000000' }, 2);
+    expect(result.messages.map(m => m.ts)).toEqual(['1011.000000', '1012.000000']);
+    expect(result.hasNewer).toBe(false);
+  });
 });

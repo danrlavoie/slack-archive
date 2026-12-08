@@ -20,6 +20,9 @@ export function useChannelMessages() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [isLoadingNewer, setIsLoadingNewer] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Bumped by retry() to re-run the initial load effect.
+  const [reloadKey, setReloadKey] = useState(0);
   const loadingRef = useRef(false);
   const currentChannelRef = useRef<string | undefined>(undefined);
 
@@ -51,69 +54,103 @@ export function useChannelMessages() {
       currentChannelRef.current = channelId;
       setPages([]);
       setIsLoading(true);
+      setError(null);
     }
 
     let cancelled = false;
 
     async function load() {
       const cursor = messageTs ? { around: messageTs, limit: PAGE_SIZE } : { limit: PAGE_SIZE };
-      const result = await getMessages(channelId!, cursor);
-      if (!cancelled) {
-        setPages([result]);
-        setIsLoading(false);
+      try {
+        const result = await getMessages(channelId!, cursor);
+        if (!cancelled) {
+          setPages([result]);
+          setError(null);
+          setIsLoading(false);
+        }
+      } catch {
+        // Without this, a failed fetch leaves the view stuck on
+        // "Loading messages..." forever with an unhandled rejection.
+        if (!cancelled) {
+          setError('Failed to load messages.');
+          setIsLoading(false);
+        }
       }
     }
 
     load();
 
     return () => { cancelled = true; };
-  }, [channelId, messageTs]);
+  }, [channelId, messageTs, reloadKey]);
 
-  const loadOlder = useCallback(async () => {
-    if (!channelId || loadingRef.current || pages.length === 0 || !pages[0].hasOlder) return;
+  // Returns true when a page was actually fetched and applied, so the
+  // caller (scroll anchoring) knows whether to expect a DOM prepend.
+  // The channelId is captured at call time and re-checked before
+  // setPages: if the user switched channels while the request was in
+  // flight, the page is discarded instead of being injected into the
+  // new channel's list.
+  const loadOlder = useCallback(async (): Promise<boolean> => {
+    if (!channelId || loadingRef.current || pages.length === 0 || !pages[0].hasOlder) return false;
     loadingRef.current = true;
     setIsLoadingOlder(true);
 
     try {
       const oldestTs = pages[0].oldestTs;
       const result = await getMessages(channelId, { before: oldestTs, limit: PAGE_SIZE });
+      if (currentChannelRef.current !== channelId) return false;
       setPages(prev => {
         const next = [result, ...prev];
         return trimPages(next, 'older');
       });
+      return true;
+    } catch {
+      setError('Failed to load older messages.');
+      return false;
     } finally {
       loadingRef.current = false;
       setIsLoadingOlder(false);
     }
   }, [channelId, pages]);
 
-  const loadNewer = useCallback(async () => {
-    if (!channelId || loadingRef.current || pages.length === 0 || !pages[pages.length - 1].hasNewer) return;
+  const loadNewer = useCallback(async (): Promise<boolean> => {
+    if (!channelId || loadingRef.current || pages.length === 0 || !pages[pages.length - 1].hasNewer) return false;
     loadingRef.current = true;
     setIsLoadingNewer(true);
 
     try {
       const newestTs = pages[pages.length - 1].newestTs;
       const result = await getMessages(channelId, { after: newestTs, limit: PAGE_SIZE });
+      if (currentChannelRef.current !== channelId) return false;
       setPages(prev => {
         const next = [...prev, result];
         return trimPages(next, 'newer');
       });
+      return true;
+    } catch {
+      setError('Failed to load newer messages.');
+      return false;
     } finally {
       loadingRef.current = false;
       setIsLoadingNewer(false);
     }
   }, [channelId, pages]);
 
+  const retry = useCallback(() => {
+    setError(null);
+    setReloadKey(k => k + 1);
+  }, []);
+
   return {
     messages,
     isLoading,
     isLoadingOlder,
     isLoadingNewer,
+    error,
     hasOlder,
     hasNewer,
     loadOlder,
     loadNewer,
+    retry,
   };
 }
 

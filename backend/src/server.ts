@@ -130,15 +130,23 @@ app.get('/api/emoji/:name', async (req, res) => {
   }
 });
 
+// JSON 404 for unmatched /api routes — mounted before the SPA fallback
+// and outside the dist-exists branch, so dev and prod answer alike.
+// (app.use instead of app.get('*') also keeps this Express-5 compatible —
+// path-to-regexp v8 rejects bare '*'.)
+app.use((req, res, next) => {
+  if (/^\/api(\/|$)/.test(req.path)) {
+    return res.status(404).json({ error: 'Not found' });
+  }
+  next();
+});
+
 // SPA fallback — MUST come after all /api/* routes.
 // Gated on FRONTEND_DIST_DIR existing so dev mode (where the frontend
 // is served by Vite on a separate port) is unaffected.
 if (fs.existsSync(FRONTEND_DIST_DIR)) {
   app.use(express.static(FRONTEND_DIST_DIR));
-  app.get('*', (req, res) => {
-    if (req.path.startsWith('/api/')) {
-      return res.status(404).json({ error: 'Not found' });
-    }
+  app.use((req, res) => {
     res.sendFile(path.join(FRONTEND_DIST_DIR, 'index.html'));
   });
   console.log(`Serving frontend SPA from ${FRONTEND_DIST_DIR}`);
@@ -146,6 +154,17 @@ if (fs.existsSync(FRONTEND_DIST_DIR)) {
   console.log(`FRONTEND_DIST_DIR not found at ${FRONTEND_DIST_DIR} — skipping SPA mount (dev mode)`);
 }
 
-app.listen(port, () => {
+const server = app.listen(port, () => {
   console.log(`Server running at http://localhost:${port}`);
 });
+
+// Docker sends SIGTERM on `docker stop`; without a handler the process
+// waits out the 10s timeout and gets SIGKILLed mid-request.
+function shutdown() {
+  console.log('Shutting down gracefully...');
+  server.close(() => process.exit(0));
+  // Drain deadline: force-exit if connections refuse to close.
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

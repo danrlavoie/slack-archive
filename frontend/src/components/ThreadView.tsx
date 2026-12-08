@@ -9,7 +9,11 @@ import { useMessageAnchor } from '../hooks/useMessageAnchor';
 export const ThreadView = () => {
   const { workspaceId, channelId, threadTs } = useParams();
 
-  const { isLoading, data: messagesData } = useQuery({
+  const {
+    isLoading,
+    isError,
+    data: messagesData,
+  } = useQuery({
     queryKey: ['messages', channelId, threadTs],
     queryFn: () => getMessages(channelId!, threadTs ? { around: threadTs } : undefined),
     enabled: !!channelId
@@ -22,7 +26,11 @@ export const ThreadView = () => {
     queryFn: getUsers
   });
 
-  const { data: channels = [] } = useQuery({
+  const {
+    data: channels = [],
+    isLoading: channelsLoading,
+    isError: channelsError,
+  } = useQuery({
     queryKey: ['channels'],
     queryFn: getChannels
   });
@@ -32,8 +40,21 @@ export const ThreadView = () => {
 
   useMessageAnchor(isLoading);
 
-  if (isLoading) {
+  if (isLoading || channelsLoading) {
     return <div id="messages"><div className="loading">Loading thread...</div></div>;
+  }
+
+  // A failed thread or channels fetch must not masquerade as
+  // "Channel not found" / "Thread not found".
+  if (isError || channelsError) {
+    return (
+      <div id="messages">
+        <div className="loading">
+          Failed to load the thread.{' '}
+          <Link to={`/ws/${workspaceId}/c/${channelId}`}>Back to channel</Link>
+        </div>
+      </div>
+    );
   }
 
   if (!channel) {

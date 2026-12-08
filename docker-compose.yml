@@ -5,6 +5,9 @@ services:
       dockerfile: docker/web.Dockerfile
     image: ghcr.io/danrlavoie/slack-archive-web:local
     restart: unless-stopped
+    # Reap zombies + forward signals so `docker stop` reaches node as
+    # SIGTERM (the server handles it and drains connections).
+    init: true
     ports:
       - "${WEB_PORT:-3100}:3100"
     volumes:

@@ -1,6 +1,7 @@
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams, useParams, Link } from 'react-router-dom';
-import { getSearchIndex, getChannels, getUsers } from '../api/slack';
+import { getSearchIndex, getChannels } from '../api/slack';
 import type { Channel } from '@slack-archive/types';
 
 function channelIdFromFile(file: string): string {
@@ -37,7 +38,11 @@ export const SearchResults = () => {
   const [searchParams] = useSearchParams();
   const query = searchParams.get('q') ?? '';
 
-  const { data: searchIndex = {}, isLoading: indexLoading } = useQuery({
+  const {
+    data: searchIndex = {},
+    isLoading: indexLoading,
+    isError: indexError,
+  } = useQuery({
     queryKey: ['searchIndex'],
     queryFn: getSearchIndex,
     staleTime: 5 * 60 * 1000, // cache for 5 minutes
@@ -48,10 +53,25 @@ export const SearchResults = () => {
     queryFn: getChannels,
   });
 
-  useQuery({
-    queryKey: ['users'],
-    queryFn: getUsers,
-  });
+  const lowerQuery = query.toLowerCase();
+  // Memoized: the full filter+sort+slice over the (potentially large)
+  // index should only recompute when the index, query, or channels
+  // actually change — not on every unrelated re-render. Runs before the
+  // early returns below so the hook order stays unconditional.
+  const results = useMemo(() => {
+    if (!query) return [];
+    return Object.entries(searchIndex)
+      .filter(([, entry]) => entry.text.toLowerCase().includes(lowerQuery))
+      .sort(
+        ([idA, entryA], [idB, entryB]) =>
+          Number(entryB.ts ?? idB) - Number(entryA.ts ?? idA)
+      )
+      .slice(0, 100) // cap results for performance
+      .map(([id, entry]) => {
+        const chId = channelIdFromFile(entry.file);
+        return { id, ...entry, channelId: chId, channelName: channelName(chId, channels) };
+      });
+  }, [searchIndex, lowerQuery, query, channels]);
 
   if (indexLoading) {
     return (
@@ -61,20 +81,13 @@ export const SearchResults = () => {
     );
   }
 
-  const lowerQuery = query.toLowerCase();
-  const results = query
-    ? Object.entries(searchIndex)
-        .filter(([, entry]) => entry.text.toLowerCase().includes(lowerQuery))
-        .sort(
-          ([idA, entryA], [idB, entryB]) =>
-            Number(entryB.ts ?? idB) - Number(entryA.ts ?? idA)
-        )
-        .slice(0, 100) // cap results for performance
-        .map(([id, entry]) => {
-          const chId = channelIdFromFile(entry.file);
-          return { id, ...entry, channelId: chId, channelName: channelName(chId, channels) };
-        })
-    : [];
+  if (indexError) {
+    return (
+      <div id="messages">
+        <div className="loading">Failed to load the search index.</div>
+      </div>
+    );
+  }
 
   return (
     <div id="messages">

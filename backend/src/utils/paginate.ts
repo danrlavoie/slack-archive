@@ -7,11 +7,16 @@ interface CursorParams {
 }
 
 function ensureAscending(messages: ArchiveMessage[]): ArchiveMessage[] {
-  if (messages.length < 2) return messages;
-  const first = parseFloat(messages[0].ts || '0');
-  const last = parseFloat(messages[messages.length - 1].ts || '0');
-  if (first > last) {
-    return [...messages].reverse();
+  // Scan the whole array rather than sampling the endpoints: an array
+  // that is mostly ascending with one stray message (e.g. a late-merged
+  // thread reply) must not slip through reversed, or the binary search
+  // in findInsertionIndex silently misbehaves.
+  for (let i = 1; i < messages.length; i++) {
+    if (parseFloat(messages[i - 1].ts || '0') > parseFloat(messages[i].ts || '0')) {
+      return [...messages].sort(
+        (a, b) => parseFloat(a.ts || '0') - parseFloat(b.ts || '0'),
+      );
+    }
   }
   return messages;
 }
@@ -44,6 +49,7 @@ export function paginateMessages(
 
   let start: number;
   let end: number;
+  // (assigned in every branch below)
 
   if (cursor.around) {
     const idx = findInsertionIndex(messages, cursor.around);
@@ -58,8 +64,11 @@ export function paginateMessages(
     start = Math.max(0, end - limit);
   } else if (cursor.after) {
     const idx = findInsertionIndex(messages, cursor.after);
-    // Skip past any message with exactly this ts
-    start = idx < messages.length && messages[idx].ts === cursor.after ? idx + 1 : idx;
+    // Skip past ALL messages whose ts equals the cursor — duplicates
+    // (possible in Slack imports) must not leak into the next page, or
+    // clients re-anchor on them and scroll forever.
+    start = idx;
+    while (start < messages.length && messages[start].ts === cursor.after) start++;
     end = Math.min(messages.length, start + limit);
   } else {
     // No cursor — newest page

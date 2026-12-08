@@ -15,10 +15,12 @@ export const ChannelView = () => {
     isLoading,
     isLoadingOlder,
     isLoadingNewer,
+    error,
     hasOlder,
     hasNewer,
     loadOlder,
     loadNewer,
+    retry,
   } = useChannelMessages();
 
   const { data: users = {} } = useQuery({
@@ -26,7 +28,11 @@ export const ChannelView = () => {
     queryFn: getUsers
   });
 
-  const { data: channels = [] } = useQuery({
+  const {
+    data: channels = [],
+    isLoading: channelsLoading,
+    isError: channelsError,
+  } = useQuery({
     queryKey: ['channels'],
     queryFn: getChannels
   });
@@ -67,15 +73,19 @@ export const ChannelView = () => {
 
   // Preserve scroll position when older messages are prepended
   const handlePrependRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
 
-  // Before loading older, record current scrollHeight
+  // Record the pre-fetch scrollHeight baseline, then only arm the
+  // adjustment when loadOlder actually applied a page — it can bail
+  // (another load in flight, no older pages) or fail (network), and a
+  // stuck-armed flag would mis-fire the scroll adjustment on the next
+  // unrelated messages change.
   const wrappedLoadOlder = useCallback(async () => {
     const container = scrollContainerRef.current;
     if (container) {
       prevScrollHeightRef.current = container.scrollHeight;
-      handlePrependRef.current = true;
     }
-    await loadOlder();
+    handlePrependRef.current = await loadOlder();
   }, [loadOlder]);
 
   // After older messages prepend, adjust scrollTop
@@ -84,13 +94,21 @@ export const ChannelView = () => {
     const container = scrollContainerRef.current;
     if (!container) return;
 
-    // Use requestAnimationFrame to wait for DOM update
-    requestAnimationFrame(() => {
+    // Use requestAnimationFrame to wait for DOM update — tracked so it
+    // can be cancelled if the component unmounts first.
+    rafRef.current = requestAnimationFrame(() => {
       const newScrollHeight = container.scrollHeight;
       const delta = newScrollHeight - prevScrollHeightRef.current;
       container.scrollTop += delta;
       handlePrependRef.current = false;
     });
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      handlePrependRef.current = false;
+    };
   }, [messages]); // Triggers when messages array changes after prepend
 
   // IntersectionObserver for infinite scroll sentinels
@@ -120,6 +138,14 @@ export const ChannelView = () => {
     return () => observer.disconnect();
   }, [hasOlder, hasNewer, isLoadingOlder, isLoadingNewer, wrappedLoadOlder, loadNewer]);
 
+  // The channels list may still be loading (or failed) — "Channel not
+  // found" is only accurate once it has actually arrived.
+  if (channelsLoading) {
+    return <div id="messages"><div className="loading">Loading channels...</div></div>;
+  }
+  if (channelsError) {
+    return <div id="messages"><div className="loading">Failed to load channels.</div></div>;
+  }
   if (!channel) {
     return <div id="messages">Channel not found</div>;
   }
@@ -129,6 +155,15 @@ export const ChannelView = () => {
       <Header channel={channel} users={users} />
       {isLoading && (
         <div className="loading">Loading messages...</div>
+      )}
+      {!isLoading && error && messages.length === 0 && (
+        <div className="loading">
+          {error}{' '}
+          <button onClick={retry}>Retry</button>
+        </div>
+      )}
+      {messages.length > 0 && error && (
+        <div className="loading">{error}</div>
       )}
 
       <div className="messages-list">

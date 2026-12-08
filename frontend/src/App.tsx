@@ -7,7 +7,17 @@ import { SearchResults } from './components/SearchResults';
 import { WelcomePage } from './components/WelcomePage';
 import './styles/main.scss';
 
-const queryClient = new QueryClient();
+// Archive data only changes when the archiver runs (daily), so the
+// default refetch-on-every-mount/focus behavior just re-downloads
+// megabytes of channels/users on every navigation for nothing.
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 5 * 60 * 1000,
+      retry: 1,
+    },
+  },
+});
 
 function App() {
   return (

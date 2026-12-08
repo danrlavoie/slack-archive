@@ -60,9 +60,9 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
   cross-origin. SPA is same-origin; drop cors() or pin the origin.
 - 🟡 ~~Web container runs as root~~ — ✅ FIXED 2026-12-08 (`USER node` in web.Dockerfile; watch appdata read perms on deploy) (docker/web.Dockerfile);
   combined with the mounted archive.
-- 🟡 No SIGTERM handling / no `init: true` → `docker stop` SIGKILLs after
+- 🟡 ~~No SIGTERM handling / no `init: true`~~ — ✅ FIXED 2026-12-08 (graceful shutdown handler + `init: true`) → `docker stop` SIGKILLs after
   10s (server.ts:101, docker-compose.yml).
-- ⚪ No HEALTHCHECK in image or compose.
+- ⚪ ~~No HEALTHCHECK in image or compose.~~ — ✅ FIXED 2026-12-08 (node-fetch healthcheck in web.Dockerfile)
 
 **Correctness:**
 
@@ -73,25 +73,25 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
   in the build script.
 - 🟠 ~~**Stale `dist/types/slack.js`**~~ — ✅ FIXED 2026-12-08 (clean-build script; orphan deleted) — compiled orphan from a deleted
   module, copied into the production Docker image every build.
-- 🟠 **`messagesCache` is write-only** — `cachedOk` defaults false and no
+- 🟠 ~~**`messagesCache` is write-only**~~ — ✅ FIXED 2026-12-08 (cache removed; getMessages reads per request) — `cachedOk` defaults false and no
   caller passes it; every request re-reads and re-caches full channel
   arrays into an unbounded module-global (data-load.ts:13-30).
-- 🟠 `/api/search` ignores its query string and re-parses the entire
+- 🟠 ~~`/api/search` re-parses the entire index per request~~ — ✅ FIXED 2026-12-08 (mtime-cached parsed index; server-side `?q=` filtering still a future item)
   search index synchronously per request (server.ts:63-70) — event-loop
   stall + pointless full-index download to the client.
-- 🟠 `ensureAscending` samples only first/last elements (paginate.ts:9-17) —
+- 🟠 ~~`ensureAscending` samples only first/last elements~~ — ✅ FIXED 2026-12-08 (full scan, sort on disorder; regression test added) (paginate.ts:9-17) —
   a stray newer message at index 0 breaks the binary-search precondition.
-- 🟠 Duplicate-ts after-cursor skips only one match (paginate.ts:62) —
+- 🟠 ~~Duplicate-ts after-cursor skips only one match~~ — ✅ FIXED 2026-12-08 (skips all; regression test added) (paginate.ts:62) —
   client can re-anchor and infinite-scroll-loop.
 - 🟠 ~~Repeated query params become arrays~~ — ✅ FIXED 2026-12-08 (cursor/limit validation, 400 on bad input); `as` casts hide it → silent
   mis-pagination instead of 400 (server.ts:36-37).
 - 🟠 ~~All six catch blocks discard the error~~ — ✅ FIXED 2026-12-08 (console.error with route context) — 500s are undiagnosable in
   Docker logs; default handler leaks stack traces outside prod.
-- 🟠 `app.get('*')` is Express-5-incompatible (path-to-regexp v8) —
+- 🟠 ~~`app.get('*')` is Express-5-incompatible~~ — ✅ FIXED 2026-12-08 (app.use fallback + `/api`-exact JSON 404 outside the dist branch) (path-to-regexp v8) —
   blocks the planned express 5 bump; `/api` exact path falls to index.html.
 - 🟠 ~~`getMessages` typed `Message[]`~~ — ✅ FIXED 2026-12-08 (ArchiveMessage[])
   (replies invisible to types) (data-load.ts:23 vs types).
-- 🟠 `express.static('/static')` + sync `existsSync` per request — event
+- 🟠 ~~sync `existsSync` per request~~ — ✅ FIXED 2026-12-08 (async reads, ENOENT caught from the read itself) — event
   loop stalls on cold storage (data-load.ts:16,45,63-67).
 - ⚪ ~~`express.json()` mounted on a read-only GET API~~ — ✅ FIXED 2026-12-08 (removed); unused exports
   (`readFile`, `FILES_DIR`, `AVATARS_DIR`); only paginate has tests — no
@@ -114,30 +114,30 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
   with unescaped message text; any workspace member's posted HTML executes
   in every archive viewer's browser, same-origin with the API. Escape the
   snippet before wrapping the match (or render React nodes).
-- 🟠 **Initial channel load has no error handling** (useChannelMessages.ts:58-67)
+- 🟠 ~~**Initial channel load has no error handling**~~ — ✅ FIXED 2026-12-08 (error state + retry UI) (useChannelMessages.ts:58-67)
   — a failed fetch leaves "Loading messages..." forever, plus unhandled
   rejection.
-- 🟠 **Cross-channel race** — in-flight `loadOlder/loadNewer` resolve after
+- 🟠 ~~**Cross-channel race**~~ — ✅ FIXED 2026-12-08 (channelId re-checked before setPages) — in-flight `loadOlder/loadNewer` resolve after
   a channel switch and inject channel A's messages into channel B
   (useChannelMessages.ts:72-106; the `cancelled` flag only guards initial
   load).
 
 **Medium:**
 
-- 🟠 "Channel not found" flashes while channels load and masks real fetch
+- 🟠 ~~"Channel not found" flashes while channels load~~ — ✅ FIXED 2026-12-08 (loading/error states for the channels query) and masks real fetch
   errors (ChannelView.tsx:123-125, ThreadView.tsx:39-41).
-- 🟠 Thread and search queries have no error states — failures render
+- 🟠 ~~Thread and search queries have no error states~~ — ✅ FIXED 2026-12-08 — failures render
   misleading "not found"/"no results" text.
-- 🟠 `handlePrependRef` set before `loadOlder` can early-return → stuck
+- 🟠 ~~`handlePrependRef` set before `loadOlder` can early-return~~ — ✅ FIXED 2026-12-08 (armed only when a page was applied) → stuck
   flag mis-fires scroll adjustment later (ChannelView.tsx:72-94).
-- 🟠 `loadOlder/loadNewer` rejections unhandled (observer callbacks).
-- 🟡 QueryClient defaults refetch large static payloads on every
+- 🟠 ~~`loadOlder/loadNewer` rejections unhandled~~ — ✅ FIXED 2026-12-08 (caught, surfaced as transient error state) (observer callbacks).
+- 🟡 ~~QueryClient defaults refetch large static payloads~~ — ✅ FIXED 2026-12-08 (staleTime 5min, retry 1) on every
   navigation/focus (App.tsx:10) — set `staleTime: Infinity` for archive
   data.
 - 🟡 `useMessageAnchor` timer cleanup returned from inside setTimeout is
   discarded (useMessageAnchor.ts:19-24) — dead cleanup.
-- 🟡 rAF not cancelled on unmount (ChannelView.tsx:82-94).
-- 🟡 Search results filter+sort unmemoized — recomputed every render
+- 🟡 ~~rAF not cancelled on unmount~~ — ✅ FIXED 2026-12-08 (tracked + cancelled in cleanup) (ChannelView.tsx:82-94).
+- 🟡 ~~Search results filter+sort unmemoized~~ — ✅ FIXED 2026-12-08 (useMemo keyed on index/query/channels) — recomputed every render
   (SearchResults.tsx:56-69).
 - ℹ️ Verified: the `useMemo` lint warning (SlackText.tsx:64) is NOT a
   staleness bug (callbacks close only over `users`, which is in deps);
@@ -146,7 +146,7 @@ Severity legend: 🔴 fix soon (security/correctness), 🟠 real bug,
 
 **Low:**
 
-- ⚪ Dead code: unreachable blockquote text-node branch (SlackText.tsx:49-58,
+- ⚪ Dead code: unreachable blockquote text-node branch (SlackText.tsx:49-58, verified unreachable at runtime); the dead users query in SearchResults — ✅ dead query removed 2026-12-08, blockquote branch still open
   verified unreachable at runtime); unused `getEmoji` export; dead users
   query in SearchResults; unused HeaderProps.users; App.css/react.svg
   unreferenced.

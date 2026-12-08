@@ -48,4 +48,8 @@ ENV NODE_ENV=production
 # `user: "0"` in compose as a fallback.
 USER node
 
+# node:22-slim ships no wget/curl — use node's own fetch.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://localhost:3100/api/channels').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
 CMD ["node", "backend/dist/server.js"]
