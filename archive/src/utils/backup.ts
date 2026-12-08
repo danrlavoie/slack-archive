@@ -1,4 +1,3 @@
-import trash from "trash";
 import { AUTOMATIC_MODE, BACKUPS_DIR, DATA_DIR, NO_BACKUP } from "../config.js";
 import fs from "fs-extra";
 import { rimraf } from "rimraf";
@@ -98,10 +97,13 @@ export async function createBackup(backupDir: string) {
 }
 
 /**
- * Deletes a backup directory if it exists. If the directory does not exist,
- * the function will return without doing anything. If the TRASH_HARDER
- * environment variable is set, it will delete the directory permanently.
-  * Otherwise, it will attempt to move the directory to the system's trash.
+ * Deletes a backup directory permanently if it exists. If the directory
+ * does not exist, the function will return without doing anything.
+ *
+ * Deletion is always permanent (rimraf). The archiver runs on servers and
+ * inside Docker where there is no trash to move to: `trash` either fails
+ * headless, or worse "succeeds" by copying a bind-mounted directory into
+ * the container's writable layer.
  * @param backupDir Path to the backup directory to be deleted.
  * If the directory does not exist, the function will return without doing anything.
  * @returns {Promise<void>} Promise that resolves when the backup is deleted or skipped.
@@ -112,18 +114,73 @@ export async function deleteBackup(backupDir: string) {
     }
 
     try {
-        // NB: trash doesn't work on many Linux distros
-        await trash(backupDir);
-        return;
-    } catch {
-        logger.debug("Moving backup to trash failed, deleting permanently.");
-    }
-
-    try {
         await rimraf(backupDir);
     } catch (error) {
-        logger.error(`Deleting backup permanently failed.`, { error });
+        logger.error(`Deleting backup failed.`, { error });
     }
+}
+
+const SAFETY_BACKUP_PATTERN = /^data_backup_(\d+)$/;
+
+/**
+ * Lists pre-run safety backups (data_backup_<timestamp> directories) in
+ * `backupsDir`, newest first. Dated snapshot dirs (YYYY-MM-DD) and anything
+ * else are ignored.
+ */
+function listSafetyBackups(
+    backupsDir: string,
+): Array<{ name: string; path: string; ts: number }> {
+    if (!fs.existsSync(backupsDir)) {
+        return [];
+    }
+
+    return fs
+        .readdirSync(backupsDir)
+        .flatMap((entry) => {
+            const match = SAFETY_BACKUP_PATTERN.exec(entry);
+            if (!match) return [];
+
+            const dir = path.join(backupsDir, entry);
+            if (!fs.statSync(dir).isDirectory()) return [];
+
+            return [{ name: entry, path: dir, ts: Number(match[1]) }];
+        })
+        .sort((a, b) => b.ts - a.ts); // newest first
+}
+
+/**
+ * Garbage-collects stale pre-run safety backups: deletes all but the `keep`
+ * newest `data_backup_*` directories under `backupsDir`.
+ *
+ * Safety backups are transient — every run creates one and deletes it on
+ * success; only failed runs leave theirs behind. Because a failed run never
+ * reaches its own cleanup, this must run at the START of a run (before the
+ * new backup is created) so a crash loop cannot accumulate unbounded full
+ * copies of the data dir. Dated snapshot dirs are left to
+ * `rotateSnapshots()` (the weekly rotation).
+ * @param backupsDir Directory containing the backups.
+ * @param keep How many of the newest safety backups to retain (default 0).
+ * @returns {Promise<Array<string>>} Names of the deleted backup directories.
+ */
+export async function pruneStaleBackups(
+    backupsDir: string,
+    keep = 0,
+): Promise<Array<string>> {
+    const stale = listSafetyBackups(backupsDir).slice(keep);
+
+    for (const backup of stale) {
+        await rimraf(backup.path);
+    }
+
+    if (stale.length > 0) {
+        logger.info(
+            `Pruned ${stale.length} stale safety backup(s): ${stale
+                .map((b) => b.name)
+                .join(", ")}`,
+        );
+    }
+
+    return stale.map((b) => b.name);
 }
 
 /**

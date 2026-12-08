@@ -7,7 +7,7 @@ import ora from "ora";
 
 // Internal utility imports
 import { logger } from "./utils/logger.js";
-import { createBackup, deleteBackup, deleteOlderBackups } from "./utils/backup.js";
+import { createBackup, deleteBackup, deleteOlderBackups, pruneStaleBackups } from "./utils/backup.js";
 import { runSnapshot } from "./utils/snapshot.js";
 import { getUsers } from "./utils/data-load.js";
 
@@ -69,6 +69,14 @@ export async function main() {
     // Get authentication token for downloading stuff
     logger.debug("Getting Slack token");
     const token = await getToken();
+
+    // Safety backups are transient copies left behind by failed runs. Prune
+    // them before creating a new one so a crash loop can't accumulate
+    // unbounded full copies of the data dir. (Interactive runs decide at the
+    // end via deleteOlderBackups' prompt instead.)
+    if (AUTOMATIC_MODE) {
+      await pruneStaleBackups(BACKUPS_DIR);
+    }
 
     // Create a backup of the existing data directory
     const backupDir = path.join(BACKUPS_DIR, `data_backup_${Date.now()}`);
@@ -158,7 +166,11 @@ export async function main() {
 
     // Cleanup and save final state
     await deleteBackup(backupDir);
-    await deleteOlderBackups();
+    if (!AUTOMATIC_MODE) {
+      // In automatic mode, pruneStaleBackups at the start of the next run
+      // collects anything a failed run left behind.
+      await deleteOlderBackups();
+    }
     await writeLastSuccessfulArchiveDate();
 
     if (SNAPSHOT_MODE) {
