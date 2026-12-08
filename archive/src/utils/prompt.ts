@@ -14,7 +14,7 @@ import type { Channel, SlackArchiveChannelData } from "@slack-archive/types";
 export async function getToken() {
 
   if (config.token) {
-    logger.info(`Using token ${config.token}`);
+    logger.info(`Using token from environment.`);
     return config.token;
   }
 

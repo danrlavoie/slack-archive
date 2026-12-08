@@ -6,7 +6,6 @@ import {
   WebClient,
 } from "@slack/web-api";
 import fs from "fs-extra";
-import fetch from "node-fetch";
 import ora, { Ora } from "ora";
 import path from "path";
 
@@ -29,6 +28,16 @@ import { logger } from "./utils/logger.js";
 import { getChannels, getMessages, getUsers } from "./utils/data-load.js";
 
 let _webClient: WebClient;
+
+/**
+ * Redacts a Slack token for logging: keeps the type prefix (xoxp/xoxb/...)
+ * and the last 4 characters, masks everything between.
+ */
+export function redactToken(token?: string): string {
+  if (!token) return "(none)";
+  const prefix = token.slice(0, token.indexOf("-", 5) + 1); // e.g. "xoxp-"
+  return `${prefix}...${token.slice(-4)}`;
+}
 
 /**
  * Gets the current Slack web client and tests authentication.
@@ -59,7 +68,7 @@ export async function getAuthTest(
       `Authentication with Slack failed. The error was: ${result.error}`
     );
     logger.warn(
-      `The provided token was ${config.token}. Double-check the token and try again.`
+      `The provided token was ${redactToken(config.token)}. Double-check the token and try again.`
     );
     logger.warn(
       `For more information on the error code, see the error table at https://api.slack.com/methods/auth.test`
@@ -255,7 +264,9 @@ export async function downloadEmoji(
   const extension = path.extname(url);
   const filePath = getEmojiFilePath(name, extension);
 
-  return downloadURL(url, filePath!);
+  // Emoji images live on Slack's public CDN (emoji.slack-edge.com) and
+  // need no auth — never send the token there.
+  return downloadURL(url, filePath!, { authorize: false });
 }
 
 export async function downloadEmojis(
@@ -288,8 +299,41 @@ export async function downloadEmojis(
 }
 
 export interface DownloadUrlOptions {
+  /**
+   * Attach the Slack Bearer token to the request. The token is only ever
+   * sent to Slack-owned hosts (see isSlackFileHost) — never to
+   * external/remote-file URLs, per Slack's official guidance
+   * (docs.slack.dev/messaging/working-with-files).
+   */
   authorize?: boolean;
   force?: boolean;
+  /**
+   * The mimetype Slack reported for this file, if known. Used to detect
+   * Slack's documented silent-failure mode where a missing/stripped
+   * Authorization yields HTTP 200 with an HTML sign-in page.
+   */
+  expectedMimetype?: string;
+}
+
+const MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
+
+/**
+ * Only Slack-owned hosts may receive the Bearer token. Redirect targets
+ * are re-checked on every hop, so a redirect to a non-Slack host (e.g. a
+ * pre-signed CDN URL) never sees the token — those URLs carry their own
+ * auth in the query string.
+ */
+function isSlackFileHost(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return (
+      protocol === "https:" &&
+      (hostname === "files.slack.com" || hostname.endsWith(".slack.com"))
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function downloadURL(
@@ -304,19 +348,58 @@ export async function downloadURL(
   }
 
   const { token } = config;
-  const headers: HeadersInit = authorize
-    ? {
-        Authorization: `Bearer ${token}`,
-      }
-    : {};
+  let currentUrl = url;
 
-  try {
-    const response = await fetch(url, { headers });
-    const buffer = await response.buffer();
+  // Follow redirects manually so the allowlist is re-evaluated per hop
+  // instead of trusting the HTTP client to strip headers cross-origin.
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const headers: Record<string, string> =
+      authorize && token && isSlackFileHost(currentUrl)
+        ? {
+          Authorization: `Bearer ${token}`,
+        }
+        : {};
+
+    let response: Response;
+    try {
+      response = await fetch(currentUrl, { headers, redirect: "manual" });
+    } catch (error) {
+      console.warn(`Failed to download file ${url}`, error);
+      return;
+    }
+
+    if (REDIRECT_STATUSES.includes(response.status)) {
+      const location = response.headers.get("location");
+      if (!location) {
+        console.warn(`Redirect without Location header for ${url}`);
+        return;
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    if (!response.ok) {
+      console.warn(`Failed to download file ${url}: HTTP ${response.status}`);
+      return;
+    }
+
+    const contentType = response.headers.get("content-type") || "";
+    const expectHtml = options.expectedMimetype?.startsWith("text/html");
+    if (contentType.startsWith("text/html") && !expectHtml) {
+      // Slack returns its sign-in page with HTTP 200 when auth is
+      // missing/stripped — don't save that as if it were the file.
+      console.warn(
+        `Refusing to save HTML response as ${filePath} (${url}) — auth may have been stripped`
+      );
+      return;
+    }
+
+    const buffer = Buffer.from(await response.arrayBuffer());
     fs.outputFileSync(filePath, buffer);
-  } catch (error) {
-    console.warn(`Failed to download file ${url}`, error);
+    return;
   }
+
+  console.warn(`Too many redirects downloading ${url}`);
 }
 
 function isConversation(input: any): input is ConversationsHistoryResponse {
@@ -568,7 +651,7 @@ async function downloadFile(
   const extension = path.extname(fileUrl);
   const filePath = getChannelUploadFilePath(channelId, `${id}${extension}`);
 
-  await downloadURL(fileUrl, filePath);
+  await downloadURL(fileUrl, filePath, { expectedMimetype: mimetype });
 
   if (mimetype === "application/pdf" && thumb_pdf) {
     spinner.text = `Downloading ${i}/${total}: ${thumb_pdf}`;
