@@ -104,4 +104,4 @@ One-shot scripts for merging a legacy slack-archive dataset with the new format 
 cd archive && npx tsx src/scripts/merge-legacy.ts <legacy-root> <new-data-dir> <output-dir>
 ```
 
-See `docs/superpowers/specs/2026-04-18-legacy-data-merge-design.md` for details.
+See [`docs/merge-old-archive.md`](docs/merge-old-archive.md) for background on the legacy dataset.
