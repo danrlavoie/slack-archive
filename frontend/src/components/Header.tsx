@@ -1,8 +1,7 @@
-import type { Channel, Users } from '@slack-archive/types';
+import type { Channel } from '@slack-archive/types';
 
 interface HeaderProps {
   channel: Channel;
-  users: Users;
 }
 
 /**

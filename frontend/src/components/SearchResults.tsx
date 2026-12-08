@@ -58,25 +58,32 @@ export const SearchResults = () => {
   // index should only recompute when the index, query, or channels
   // actually change — not on every unrelated re-render. Runs before the
   // early returns below so the hook order stays unconditional.
-  const results = useMemo(() => {
-    if (!query) return [];
-    return Object.entries(searchIndex)
+  // totalMatches is counted *before* the 100-result cap so the header
+  // can report the real number ("showing first 100") instead of always
+  // capping out at exactly 100.
+  const { results, totalMatches } = useMemo(() => {
+    if (!query) return { results: [], totalMatches: 0 };
+    const matches = Object.entries(searchIndex)
       .filter(([, entry]) => entry.text.toLowerCase().includes(lowerQuery))
       .sort(
         ([idA, entryA], [idB, entryB]) =>
           Number(entryB.ts ?? idB) - Number(entryA.ts ?? idA)
-      )
-      .slice(0, 100) // cap results for performance
-      .map(([id, entry]) => {
-        const chId = channelIdFromFile(entry.file);
-        return { id, ...entry, channelId: chId, channelName: channelName(chId, channels) };
-      });
+      );
+    return {
+      totalMatches: matches.length,
+      results: matches
+        .slice(0, 100) // cap displayed results for performance
+        .map(([id, entry]) => {
+          const chId = channelIdFromFile(entry.file);
+          return { id, ...entry, channelId: chId, channelName: channelName(chId, channels) };
+        }),
+    };
   }, [searchIndex, lowerQuery, query, channels]);
 
   if (indexLoading) {
     return (
       <div id="messages">
-        <div className="loading">Loading search index...</div>
+        <div className="loading" role="status">Loading search index...</div>
       </div>
     );
   }
@@ -94,7 +101,11 @@ export const SearchResults = () => {
       <div className="header">
         <h1>Search results</h1>
         <p className="search-query">
-          {query ? `${results.length} result${results.length === 1 ? '' : 's'} for "${query}"` : 'Enter a search term'}
+          {query
+            ? totalMatches > results.length
+              ? `${totalMatches} results for "${query}" (showing first ${results.length})`
+              : `${totalMatches} result${totalMatches === 1 ? '' : 's'} for "${query}"`
+            : 'Enter a search term'}
         </p>
       </div>
 

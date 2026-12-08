@@ -1,22 +1,16 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { getMessages } from '../api/slack';
-import type { ArchiveMessage } from '@slack-archive/types';
+import type { ArchiveMessage, PaginatedMessages } from '@slack-archive/types';
 
 const PAGE_SIZE = 250;
 const MAX_MESSAGES = 1000;
 
-interface Page {
-  messages: ArchiveMessage[];
-  hasOlder: boolean;
-  hasNewer: boolean;
-  oldestTs: string;
-  newestTs: string;
-}
+// Pages share the backend's PaginatedMessages shape from @slack-archive/types.
 
 export function useChannelMessages() {
   const { channelId, messageTs } = useParams();
-  const [pages, setPages] = useState<Page[]>([]);
+  const [pages, setPages] = useState<PaginatedMessages[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [isLoadingNewer, setIsLoadingNewer] = useState(false);
@@ -160,7 +154,7 @@ export function useChannelMessages() {
  * Mark the trimmed end as hasOlder/hasNewer = true since we
  * discarded data that can be re-fetched.
  */
-function trimPages(pages: Page[], direction: 'older' | 'newer'): Page[] {
+function trimPages(pages: PaginatedMessages[], direction: 'older' | 'newer'): PaginatedMessages[] {
   let total = pages.reduce((sum, p) => sum + p.messages.length, 0);
 
   if (total <= MAX_MESSAGES) return pages;

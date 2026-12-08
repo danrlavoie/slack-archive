@@ -1,12 +1,8 @@
-interface AttachmentProps {
-  service_icon?: string;
-  service_name?: string;
-  title?: string;
-  title_link?: string;
-  image_url?: string;
-  thumb_url?: string;
-  text?: string;
-}
+// Reuses the loose shared attachment shape from @slack-archive/types —
+// Slack's built-in attachment type is too restrictive for archive data.
+import type { Attachment as SlackAttachment } from '@slack-archive/types';
+
+type AttachmentProps = Omit<SlackAttachment, 'id'>;
 
 /**
  * Attachment component to display rich content in a message.

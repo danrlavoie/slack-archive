@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { Channel, Users, Emojis, SearchIndex, PaginatedMessages } from '@slack-archive/types';
+import type { Channel, Users, SearchIndex, PaginatedMessages } from '@slack-archive/types';
 
 const api = axios.create({
   baseURL: '/api'
@@ -29,11 +29,6 @@ export const getMessages = async (
 
 export const getUsers = async (): Promise<Users> => {
   const { data } = await api.get('/users');
-  return data;
-};
-
-export const getEmoji = async (): Promise<Emojis> => {
-  const { data } = await api.get('/emoji');
   return data;
 };
 

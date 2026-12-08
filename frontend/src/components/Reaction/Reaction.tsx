@@ -19,10 +19,21 @@ export const Reaction = ({ reaction, users }: ReactionProps) => {
     ?.map(userId => users[userId]?.name || userId)
     .filter(Boolean);
 
+  // The tooltip is title-only (invisible to keyboards/screen readers) —
+  // mirror it in an accessible label on the element itself.
+  const label = `${reaction.count} × ${reaction.name}${
+    reactors?.length ? `: ${reactors.join(', ')}` : ''
+  }`;
+
   return (
-    <div className="reaction" title={reactors?.join(', ')}>
+    <div
+      className="reaction"
+      title={reactors?.join(', ')}
+      role="img"
+      aria-label={label}
+    >
       <Emoji name={reaction.name!} />
-      <span>{reaction.count}</span>
+      <span aria-hidden="true">{reaction.count}</span>
     </div>
   );
 };

@@ -11,7 +11,7 @@ interface SlackTextProps {
 
 /**
  * SlackText component to render formatted Slack message text.
- * It converts Slack markdown to HTML and handles user mentions and blockquotes.
+ * It converts Slack markdown to HTML and handles user mentions.
  * @param {string} text - The Slack message text to be formatted.
  * @param {Users} users - An object containing user profiles keyed by user ID.
  * @returns {JSX.Element} - Returns a JSX element containing the formatted text.
@@ -19,16 +19,19 @@ interface SlackTextProps {
  * <SlackText text="Hello @U12345678, check this out!" users={users} />
  */
 export const SlackText = ({ text, users }: SlackTextProps) => {
-  const slackCallbacks = {
-    user: ({ id }: { id: string }) => `@${getName(id, users)}`,
-  };
-
   const html = useMemo(() => {
+    // Built inside the memo body: it closes over `users`, which is in
+    // the deps array, so it never goes stale — and constructing it here
+    // avoids a fresh object identity on every render.
+    const slackCallbacks = {
+      user: ({ id }: { id: string }) => `@${getName(id, users)}`,
+    };
+
     const formatted = slackMarkdown.toHTML(text, {
       escapeHTML: true,
       slackCallbacks
     });
-    
+
     return parse(formatted, {
       replace: (domNode: DOMNode) => {
         if (domNode instanceof Element && domNode.name === 'a') {
@@ -41,23 +44,6 @@ export const SlackText = ({ text, users }: SlackTextProps) => {
               {domToReact(domNode.children as DOMNode[])}
             </a>
           );
-        }
-        if (domNode.type === 'text') {
-          const textNode = domNode as DOMNode & { data: string };
-          const textContent = textNode.data;
-
-          if (textContent.startsWith('&gt; ')) {
-            return (
-              <blockquote>
-                {domToReact([{
-                  ...textNode,
-                  data: textContent.replace('&gt; ', '')
-                } as DOMNode])}
-              </blockquote>
-            );
-          }
-
-          return domToReact([domNode]);
         }
       }
     });

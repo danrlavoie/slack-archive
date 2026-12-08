@@ -41,7 +41,7 @@ export const ThreadView = () => {
   useMessageAnchor(isLoading);
 
   if (isLoading || channelsLoading) {
-    return <div id="messages"><div className="loading">Loading thread...</div></div>;
+    return <div id="messages"><div className="loading" role="status">Loading thread...</div></div>;
   }
 
   // A failed thread or channels fetch must not masquerade as
@@ -64,7 +64,7 @@ export const ThreadView = () => {
   if (!parentMessage) {
     return (
       <div id="messages">
-        <Header channel={channel} users={users} />
+        <Header channel={channel} />
         <div className="thread-not-found">
           Thread not found.{' '}
           <Link to={`/ws/${workspaceId}/c/${channelId}`}>Back to channel</Link>
@@ -77,7 +77,7 @@ export const ThreadView = () => {
 
   return (
     <div id="messages">
-      <Header channel={channel} users={users} />
+      <Header channel={channel} />
       <div className="thread-header">
         <Link to={`/ws/${workspaceId}/c/${channelId}`}>&larr; Back to #{channel.name}</Link>
         <span className="thread-info">Thread &middot; {replies.length} {replies.length === 1 ? 'reply' : 'replies'}</span>

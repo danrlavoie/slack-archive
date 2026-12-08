@@ -19,6 +19,7 @@ export const SearchBar = () => {
       <input
         type="text"
         placeholder="Search messages..."
+        aria-label="Search messages"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />

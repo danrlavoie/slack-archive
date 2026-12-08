@@ -14,17 +14,19 @@ import { SearchBar } from './SearchBar';
 const ChannelLink = ({ channel, users }: { channel: Channel; users: Users }) => {
   const { workspaceId, channelId } = useParams();
   const isActive = channelId === channel.id;
+  // channel.user only exists on IM channels — isDmChannel guards it.
+  const dmUser = channel.user ? users[channel.user] : undefined;
 
   return (
     <Link
       to={`/ws/${workspaceId}/c/${channel.id}`}
       className={isActive ? 'active' : ''}
     >
-      {isDmChannel(channel, users) && users[channel.user!]?.profile?.image_512 && (
+      {isDmChannel(channel, users) && dmUser?.profile?.image_512 && (
         <img
           className="avatar"
-          src={users[channel.user!]?.profile?.image_512}
-          alt={users[channel.user!].name}
+          src={dmUser.profile.image_512}
+          alt={dmUser.name}
         />
       )}
       <span># {channel.name}</span>
@@ -62,9 +64,11 @@ export const ChannelSidebar = () => {
     ));
 
   const dmChannels = sortedChannels
-    .filter(
-      (channel) => isDmChannel(channel, users) && !users[channel.user!]?.deleted
-    )
+    .filter((channel) => {
+      if (!isDmChannel(channel, users)) return false;
+      const user = channel.user ? users[channel.user] : undefined;
+      return !user?.deleted;
+    })
     .map((channel) => (
       <li key={channel.id}>
         <ChannelLink channel={channel} users={users} />
@@ -80,7 +84,7 @@ export const ChannelSidebar = () => {
     ));
 
   return (
-    <div id="channels">
+    <nav id="channels" aria-label="Channels">
       <SearchBar />
       <p className="section">Public Channels</p>
       <ul>{publicChannels}</ul>
@@ -93,6 +97,6 @@ export const ChannelSidebar = () => {
 
       <p className="section">Bots</p>
       <ul>{botChannels}</ul>
-    </div>
+    </nav>
   );
 };

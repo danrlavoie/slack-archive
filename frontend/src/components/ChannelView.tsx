@@ -152,9 +152,9 @@ export const ChannelView = () => {
 
   return (
     <div id="messages" ref={scrollContainerRef}>
-      <Header channel={channel} users={users} />
+      <Header channel={channel} />
       {isLoading && (
-        <div className="loading">Loading messages...</div>
+        <div className="loading" role="status">Loading messages...</div>
       )}
       {!isLoading && error && messages.length === 0 && (
         <div className="loading">
