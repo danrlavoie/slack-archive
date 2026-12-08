@@ -65,7 +65,11 @@ export async function writeAndMerge(filePath: string, newData: any) {
  */
 export async function writeLastSuccessfulArchiveDate() {
   const now = new Date();
-  write(DATE_FILE, now.toISOString());
+  // Must be awaited: write() only throws asynchronously on failure (retry()
+  // waits between attempts), so without the await a failed write — e.g. OUT_DIR
+  // not writable by the container user — surfaced as an unhandled rejection
+  // after main() had already resolved and the safety backup was deleted.
+  await write(DATE_FILE, now.toISOString());
 }
 
 export async function writeChannelData(channelId: string, result: ArchiveMessage[]) {

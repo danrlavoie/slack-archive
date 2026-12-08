@@ -44,6 +44,17 @@ RUN pnpm install --frozen-lockfile --prod --filter @slack-archive/archiver...
 # OUT_DIR resolves to /app/slack-archive, which matches the bind mounts.
 WORKDIR /app
 
+# Pre-create the paths the archiver writes that are NOT bind mounts, so the
+# unprivileged `node` user can write them once USER node drops root:
+#   /app/logs          winston file transports (path.join(process.cwd(),'logs'))
+#   /app/slack-archive OUT_DIR itself — .last-successful-run lives here, and the
+#                      data/, backups/, config/ mounts do not cover the parent
+# Without this the run dies at import time with
+#   EACCES: permission denied, mkdir '/app/logs'
+# chown is idempotent and harmless where a bind mount later overlays the path.
+RUN mkdir -p /app/logs /app/slack-archive \
+ && chown -R node:node /app/logs /app/slack-archive
+
 # Don't run as root. NOTE for deploys: the bind-mounted appdata dirs
 # (data/, backups/, config/) must be writable by uid 1000 (the `node`
 # user) — on unRAID appdata owned by nobody:users (99:100), chown first:

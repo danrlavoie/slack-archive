@@ -214,6 +214,19 @@ Behavior changes worth knowing:
   must be writable by uid 1000:
   `chown -R 1000:100 /mnt/user/appdata/slack-archive`
   Otherwise the daily run fails with EACCES on every write.
+- **Follow-up: the chown above is necessary but not sufficient.** The
+  first `USER node` deploy on Corgi died at import time with
+  `EACCES: permission denied, mkdir '/app/logs'` — winston's file
+  transports write to `path.join(process.cwd(), 'logs')` = `/app/logs`,
+  which is image-internal (no bind mount) and root-owned. Same class:
+  `OUT_DIR/.last-successful-run` (`DATE_FILE`) sits at
+  `/app/slack-archive`, which the data/backups/config mounts do not
+  cover. `docker/archiver.Dockerfile` now pre-creates and chowns both
+  paths to `node`; those are the only writes outside
+  DATA_DIR/BACKUPS_DIR. Also fixed: `writeLastSuccessfulArchiveDate()`
+  did not await its own `write()`, so a failure there escaped as an
+  unhandled rejection *after* the run reported success and the safety
+  backup was already deleted.
 
 **Still open** (deliberately deferred): ChannelView scroll/observer
 refactor + virtualization (high regression risk, no value until
