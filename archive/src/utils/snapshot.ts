@@ -1,6 +1,7 @@
 import fs from "fs-extra";
 import path from "node:path";
 import { format } from "date-fns";
+import { logger } from "./logger.js";
 
 /**
  * fs.copy filter that skips `dataDir/files` unless `includeFiles` is set.
@@ -72,10 +73,23 @@ export async function rotateSnapshots(
     .reverse(); // descending: newest first
 
   const toDelete = dateDirs.slice(keep);
+  const deleted: string[] = [];
   for (const name of toDelete) {
-    await fs.remove(path.join(backupsDir, name));
+    // Best-effort per entry, like pruneStaleBackups: a snapshot dir written by
+    // an earlier run as root is undeletable for the container user, and one
+    // such dir must not stop the rotation (nor make a successful snapshot
+    // report itself as failed).
+    try {
+      await fs.remove(path.join(backupsDir, name));
+      deleted.push(name);
+    } catch (error) {
+      logger.warn(
+        `Could not delete snapshot ${name} — it is probably owned by another uid (a run as root). Delete it on the host or chown the appdata dir. Continuing.`,
+        { error: String(error) },
+      );
+    }
   }
-  return toDelete;
+  return deleted;
 }
 
 /**

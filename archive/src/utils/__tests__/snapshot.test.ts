@@ -149,6 +149,33 @@ describe("rotateSnapshots", () => {
     expect(deleted).toEqual([]);
     expect(await fs.pathExists(backupsDir)).toBe(false);
   });
+
+  test("skips an undeletable snapshot instead of failing the rotation", async () => {
+    const backupsDir = path.join(scratch, "backups");
+    for (const d of ["2026-04-10", "2026-04-11", "2026-04-12"]) {
+      await fs.ensureDir(path.join(backupsDir, d));
+    }
+
+    // Same root-owned-leftover simulation as the pruneStaleBackups test: an
+    // undeletable dir must not stop the rotation or make a successful
+    // snapshot report itself as failed.
+    const stuck = path.join(backupsDir, "2026-04-10");
+    await fs.writeFile(path.join(stuck, "old.json"), "{}");
+    await fs.chmod(stuck, 0o500);
+
+    try {
+      const deleted = await rotateSnapshots(backupsDir, 2);
+
+      expect(deleted).toEqual([]);
+      expect((await fs.readdir(backupsDir)).sort()).toEqual([
+        "2026-04-10",
+        "2026-04-11",
+        "2026-04-12",
+      ]);
+    } finally {
+      await fs.chmod(stuck, 0o700);
+    }
+  });
 });
 
 describe("runSnapshot", () => {

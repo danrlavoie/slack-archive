@@ -90,4 +90,32 @@ describe("pruneStaleBackups", () => {
     const deleted = await pruneStaleBackups(backupsDir);
     expect(deleted).toEqual([]);
   });
+
+  test("skips an undeletable leftover instead of aborting the run", async () => {
+    const backupsDir = makeBackupsDir(
+      "data_backup_1000",
+      "data_backup_2000",
+      "data_backup_3000",
+    );
+
+    // Simulate a root-owned leftover (a run of the container as root, or the
+    // `.Trash-0/` scaffolding the old trash-based delete left behind): a dir
+    // with no write permission for this user and a file inside it. rimraf
+    // fails with EACCES, exactly as it did on the server.
+    const stuck = path.join(backupsDir, "data_backup_2000");
+    fs.ensureDirSync(path.join(stuck, ".Trash-0", "files"));
+    fs.writeFileSync(path.join(stuck, ".Trash-0", "files", "file.json"), "{}");
+    await fs.chmod(path.join(stuck, ".Trash-0"), 0o500);
+
+    try {
+      const deleted = await pruneStaleBackups(backupsDir);
+
+      // The two deletable leftovers still go; the stuck one is reported and
+      // skipped rather than throwing out of the whole run.
+      expect(deleted).toEqual(["data_backup_3000", "data_backup_1000"]);
+      expect(await fs.readdir(backupsDir)).toEqual(["data_backup_2000"]);
+    } finally {
+      await fs.chmod(path.join(stuck, ".Trash-0"), 0o700);
+    }
+  });
 });

@@ -174,19 +174,32 @@ export async function pruneStaleBackups(
 ): Promise<Array<string>> {
     const stale = listSafetyBackups(backupsDir).slice(keep);
 
+    const pruned: Array<string> = [];
+
+    // Best-effort per entry. A leftover can be undeletable for the container
+    // user: files written by an earlier run of the container as root, or the
+    // root-owned `.Trash-0/` scaffolding the pre-rimraf trash-based
+    // deleteBackup left behind. Housekeeping must never abort an archive run
+    // (same per-unit isolation as the channel loop) — warn and move on.
     for (const backup of stale) {
-        await rimraf(backup.path);
+        try {
+            await rimraf(backup.path);
+            pruned.push(backup.name);
+        } catch (error) {
+            logger.warn(
+                `Could not delete stale safety backup ${backup.name} — it is probably owned by another uid (a run as root). Delete it on the host or chown the appdata dir. Continuing.`,
+                { error: String(error) },
+            );
+        }
     }
 
-    if (stale.length > 0) {
+    if (pruned.length > 0) {
         logger.info(
-            `Pruned ${stale.length} stale safety backup(s): ${stale
-                .map((b) => b.name)
-                .join(", ")}`,
+            `Pruned ${pruned.length} stale safety backup(s): ${pruned.join(", ")}`,
         );
     }
 
-    return stale.map((b) => b.name);
+    return pruned;
 }
 
 /**
